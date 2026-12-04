@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { IN_BOMB, IN_DASH, IN_JUMP, IN_RIGHT } from "@/game/input";
-import { TEST_ROOM } from "@/game/level";
+import { TEST_ROOM, WORLDS } from "@/game/level";
 import { decodeRLE, encodeRLE, replay, verifyReplay } from "@/game/recorder";
 import { consumeSteps, createSim, hashState, step } from "@/game/sim";
 
@@ -31,7 +31,7 @@ describe("deterministic simulation", () => {
     const h = hashState(replay(TEST_ROOM, frames));
     expect(verifyReplay(TEST_ROOM, frames, h)).toBe(true);
     const tampered = [...frames];
-    for (let k = 0; k < 40; k++) tampered[k] = 0;
+    for (let k = 0; k < tampered.length; k++) tampered[k] = 0;
     expect(verifyReplay(TEST_ROOM, tampered, h)).toBe(false);
   });
 
@@ -59,5 +59,19 @@ describe("deterministic simulation", () => {
     const y = s.player.y;
     for (let i = 0; i < 30; i++) step(TEST_ROOM, s, 0);
     expect(s.player.y).toBe(y);
+  });
+});
+
+describe("worlds", () => {
+  it("has five worlds with one goal each and a solid start", () => {
+    expect(WORLDS).toHaveLength(5);
+    for (const w of WORLDS) {
+      expect(w.tiles.join("").split("G").length - 1).toBe(1);
+      for (const row of w.tiles) expect(row.length).toBe(w.width);
+      const s = createSim(w);
+      for (let i = 0; i < 60; i++) step(w, s, 0);
+      expect(s.player.onGround).toBe(true);
+      expect(s.deaths).toBe(0);
+    }
   });
 });

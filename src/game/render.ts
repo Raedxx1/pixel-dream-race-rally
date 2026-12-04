@@ -1,5 +1,5 @@
 // Cosmetic-only renderer. Math.random is fine here: it never touches the sim.
-import { TILE, tileAt, type Level, type Sign } from "./level";
+import { TILE, tileAt, type Level, type ThemeId } from "./level";
 import {
   EV_BOMB,
   EV_CHECKPOINT,
@@ -123,41 +123,179 @@ function buildDream(tint: string | null): HTMLCanvasElement {
   return c;
 }
 
-function buildTiles() {
+interface Theme {
+  sky: [string, string, string, string];
+  sun: [string, string];
+  sunHalo: string;
+  far: string;
+  farHi: string;
+  mid: string;
+  midHi: string;
+  near: string;
+  accent: string;
+  base: string;
+  bricks: [string, string, string];
+  brickHi: string;
+  crack: string;
+  top: string;
+  topHi: string;
+  topShade: string;
+  haze: string;
+  ember: string;
+  plant: string;
+  stars: boolean;
+}
+
+const THEMES: Record<ThemeId, Theme> = {
+  desert: {
+    sky: ["#0d0826", "#3a1752", "#a33a6e", "#ff8a5c"],
+    sun: ["#ffe066", "#ff3d8a"],
+    sunHalo: "#ff6bb0",
+    far: "#3b1d5e",
+    farHi: "#5a2b72",
+    mid: "#2a1546",
+    midHi: "#3d1f5c",
+    near: "#12081f",
+    accent: "#ff4fd8",
+    base: "#2a2140",
+    bricks: ["#3a2d55", "#33284c", "#2e2446"],
+    brickHi: "#43355f",
+    crack: "#1c1630",
+    top: "#e3b878",
+    topHi: "#f6d79c",
+    topShade: "#b8865a",
+    haze: "255,120,140",
+    ember: "255,180,90",
+    plant: "#4fd18b",
+    stars: true,
+  },
+  arcade: {
+    sky: ["#05031a", "#1a0b3d", "#4b1670", "#ff3d9a"],
+    sun: ["#7cf2ff", "#ff4fd8"],
+    sunHalo: "#5ad8ff",
+    far: "#1c0f3f",
+    farHi: "#3a2080",
+    mid: "#130a2e",
+    midHi: "#22134d",
+    near: "#07041a",
+    accent: "#39ffb0",
+    base: "#17173a",
+    bricks: ["#26265a", "#212150", "#1c1c47"],
+    brickHi: "#34347a",
+    crack: "#0e0e2a",
+    top: "#39ffb0",
+    topHi: "#c4ffe9",
+    topShade: "#1f9e74",
+    haze: "255,60,160",
+    ember: "120,240,255",
+    plant: "#ff4fd8",
+    stars: true,
+  },
+  forest: {
+    sky: ["#04120d", "#0f3a2a", "#3d7a3a", "#f2c45a"],
+    sun: ["#fff2a8", "#f2a93a"],
+    sunHalo: "#ffe28a",
+    far: "#14402e",
+    farHi: "#1f5a3e",
+    mid: "#0c2c20",
+    midHi: "#154030",
+    near: "#05170f",
+    accent: "#ffd84a",
+    base: "#2b2016",
+    bricks: ["#3d2d1d", "#36281a", "#302317"],
+    brickHi: "#4d3a27",
+    crack: "#1a120a",
+    top: "#5fcf4a",
+    topHi: "#b2f585",
+    topShade: "#2f7a2a",
+    haze: "240,220,120",
+    ember: "220,255,120",
+    plant: "#ff7ab0",
+    stars: false,
+  },
+  factory: {
+    sky: ["#09090d", "#1e181d", "#4a1f1f", "#ff5a2a"],
+    sun: ["#ffb347", "#ff3d3d"],
+    sunHalo: "#ff6a3d",
+    far: "#241c20",
+    farHi: "#3a2a2a",
+    mid: "#18131a",
+    midHi: "#2a2228",
+    near: "#0b090d",
+    accent: "#ff3d3d",
+    base: "#23252b",
+    bricks: ["#34373e", "#2f3239", "#2a2c33"],
+    brickHi: "#474b55",
+    crack: "#15161a",
+    top: "#ffb020",
+    topHi: "#ffe08a",
+    topShade: "#2a2c33",
+    haze: "255,90,40",
+    ember: "255,140,60",
+    plant: "#ff3d3d",
+    stars: false,
+  },
+  sky: {
+    sky: ["#2f7fd9", "#5eaaf5", "#a9d8ff", "#fff3c4"],
+    sun: ["#ffffff", "#fff07a"],
+    sunHalo: "#ffffff",
+    far: "#8cc4f5",
+    farHi: "#b5dcff",
+    mid: "#d6ecff",
+    midHi: "#ffffff",
+    near: "#ffffff",
+    accent: "#ffe066",
+    base: "#4a5878",
+    bricks: ["#5d6e92", "#57688b", "#516184"],
+    brickHi: "#7a8db5",
+    crack: "#3a4662",
+    top: "#7be36b",
+    topHi: "#d0ffa8",
+    topShade: "#3e9a3a",
+    haze: "255,255,255",
+    ember: "255,255,255",
+    plant: "#ffffff",
+    stars: false,
+  },
+};
+
+function buildTiles(T: Theme) {
   const top: HTMLCanvasElement[] = [];
   const inner: HTMLCanvasElement[] = [];
   for (let v = 0; v < 4; v++) {
     for (const isTop of [true, false]) {
       const [c, g] = makeCanvas(TILE, TILE);
-      g.fillStyle = "#2a2140";
+      g.fillStyle = T.base;
       g.fillRect(0, 0, TILE, TILE);
-      // bricks
       for (let row = 0; row < 4; row++) {
         const off = row % 2 === 0 ? 0 : 4;
         for (let col = -1; col < 3; col++) {
           const bx = col * 8 + off;
           const by = row * 4;
           const shade = hash(v * 7 + col, row + (isTop ? 11 : 3));
-          g.fillStyle = shade > 0.66 ? "#3a2d55" : shade > 0.33 ? "#33284c" : "#2e2446";
+          g.fillStyle = T.bricks[shade > 0.66 ? 0 : shade > 0.33 ? 1 : 2];
           g.fillRect(bx + 1, by + 1, 7, 3);
-          g.fillStyle = "#43355f";
+          g.fillStyle = T.brickHi;
           g.fillRect(bx + 1, by + 1, 7, 1);
         }
       }
-      // cracks / runes
       if (hash(v, 99) > 0.5) {
-        g.fillStyle = "#1c1630";
+        g.fillStyle = T.crack;
         g.fillRect(4 + v, 9, 1, 3);
         g.fillRect(5 + v, 11, 2, 1);
       }
       if (isTop) {
-        g.fillStyle = "#e3b878";
+        g.fillStyle = T.top;
         g.fillRect(0, 0, TILE, 4);
-        g.fillStyle = "#f6d79c";
+        g.fillStyle = T.topHi;
         g.fillRect(0, 0, TILE, 1);
-        g.fillStyle = "#b8865a";
+        g.fillStyle = T.topShade;
         for (let x = 0; x < TILE; x++) if (hash(x, v + 40) > 0.45) g.fillRect(x, 4, 1, 1 + Math.floor(hash(x, v) * 2));
-        g.fillStyle = "#ff4fd8";
+        if (T === THEMES.factory) {
+          g.fillStyle = "#1a1a1a";
+          for (let x = -4; x < TILE; x += 6) g.fillRect(x + v, 1, 3, 3);
+        }
+        g.fillStyle = T.accent;
         g.fillRect(0, 0, TILE, 1);
       }
       (isTop ? top : inner).push(c);
@@ -166,89 +304,195 @@ function buildTiles() {
   return { top, inner };
 }
 
-function buildBackdrop(): HTMLCanvasElement[] {
-  // [far mountains, mid ruins, near palms] each 960 wide, tiled
+function buildBackdrop(id: ThemeId, T: Theme): HTMLCanvasElement[] {
   const layers: HTMLCanvasElement[] = [];
   const W = 960;
+  const H = VIEW_H;
   {
-    const [c, g] = makeCanvas(W, VIEW_H);
-    g.fillStyle = "#3b1d5e";
-    g.beginPath();
-    g.moveTo(0, VIEW_H);
-    for (let x = 0; x <= W; x += 8) {
-      const y = 150 + Math.sin(x / 70) * 22 + Math.sin(x / 23) * 8 + Math.sin(x / 160) * 18;
-      g.lineTo(x, Math.round(y));
-    }
-    g.lineTo(W, VIEW_H);
-    g.fill();
-    g.fillStyle = "#5a2b72";
-    for (let x = 0; x <= W; x += 8) {
-      const y = 150 + Math.sin(x / 70) * 22 + Math.sin(x / 23) * 8 + Math.sin(x / 160) * 18;
-      g.fillRect(x, Math.round(y), 8, 1);
+    const [c, g] = makeCanvas(W, H);
+    const yAt = (x: number) =>
+      Math.round(150 + Math.sin(x / 70) * 22 + Math.sin(x / 23) * (id === "factory" ? 2 : 8) + Math.sin(x / 160) * 18);
+    if (id === "sky") {
+      // distant cloud banks
+      g.fillStyle = T.far;
+      for (let x = 0; x < W; x += 30) {
+        g.beginPath();
+        g.arc(x + 15, 200 + Math.sin(x / 50) * 12, 34, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.fillRect(0, 200, W, 80);
+    } else {
+      g.fillStyle = T.far;
+      g.beginPath();
+      g.moveTo(0, H);
+      for (let x = 0; x <= W; x += 8) g.lineTo(x, yAt(x));
+      g.lineTo(W, H);
+      g.fill();
+      g.fillStyle = T.farHi;
+      for (let x = 0; x <= W; x += 8) g.fillRect(x, yAt(x), 8, 1);
     }
     layers.push(c);
   }
   {
-    const [c, g] = makeCanvas(W, VIEW_H);
-    const pyr = (bx: number, base: number, h: number) => {
-      g.fillStyle = "#2a1546";
-      g.beginPath();
-      g.moveTo(bx - h, base);
-      g.lineTo(bx, base - h);
-      g.lineTo(bx + h, base);
-      g.fill();
-      g.fillStyle = "#3d1f5c";
-      g.beginPath();
-      g.moveTo(bx, base - h);
-      g.lineTo(bx + h, base);
-      g.lineTo(bx + h * 0.35, base);
-      g.fill();
-      g.fillStyle = "#ff4fd8";
-      g.fillRect(bx - 1, base - h, 2, 2);
-    };
-    pyr(120, 230, 70);
-    pyr(210, 230, 40);
-    pyr(520, 230, 90);
-    pyr(640, 230, 45);
-    pyr(840, 230, 60);
-    g.fillStyle = "#2a1546";
-    g.fillRect(0, 228, W, 60);
-    // ruined columns
-    for (const x of [300, 340, 720, 760, 790]) {
-      const h = 40 + ((x * 13) % 30);
-      g.fillStyle = "#24123d";
-      g.fillRect(x, 230 - h, 10, h);
-      g.fillStyle = "#331a52";
-      g.fillRect(x, 230 - h, 3, h);
-      g.fillRect(x - 2, 230 - h, 14, 3);
-    }
-    layers.push(c);
-  }
-  {
-    const [c, g] = makeCanvas(W, VIEW_H);
-    const palm = (x: number, h: number) => {
-      g.fillStyle = "#12081f";
-      for (let i = 0; i < h; i++) g.fillRect(x + Math.round(Math.sin(i / 14) * 4), VIEW_H - i, 4, 1);
-      const tx = x + Math.round(Math.sin(h / 14) * 4) + 2;
-      const ty = VIEW_H - h;
-      for (let a = 0; a < 7; a++) {
-        const ang = Math.PI + (a / 6) * Math.PI;
-        for (let r = 0; r < 22; r++) {
-          const fx = tx + Math.cos(ang) * r;
-          const fy = ty + Math.sin(ang) * r * 0.5 + (r * r) / 40;
-          g.fillRect(Math.round(fx), Math.round(fy), 2, 2);
+    const [c, g] = makeCanvas(W, H);
+    if (id === "desert") {
+      const pyr = (bx: number, base: number, h: number) => {
+        g.fillStyle = T.mid;
+        g.beginPath();
+        g.moveTo(bx - h, base);
+        g.lineTo(bx, base - h);
+        g.lineTo(bx + h, base);
+        g.fill();
+        g.fillStyle = T.midHi;
+        g.beginPath();
+        g.moveTo(bx, base - h);
+        g.lineTo(bx + h, base);
+        g.lineTo(bx + h * 0.35, base);
+        g.fill();
+        g.fillStyle = T.accent;
+        g.fillRect(bx - 1, base - h, 2, 2);
+      };
+      pyr(120, 230, 70);
+      pyr(210, 230, 40);
+      pyr(520, 230, 90);
+      pyr(640, 230, 45);
+      pyr(840, 230, 60);
+      g.fillStyle = T.mid;
+      g.fillRect(0, 228, W, 60);
+    } else if (id === "arcade") {
+      for (let x = 0; x < W; x += 34) {
+        const h = 50 + Math.floor(hash(x, 3) * 90);
+        const w = 26 + Math.floor(hash(x, 5) * 8);
+        g.fillStyle = T.mid;
+        g.fillRect(x, H - h, w, h);
+        g.fillStyle = T.midHi;
+        g.fillRect(x, H - h, 2, h);
+        for (let wy = H - h + 6; wy < H - 6; wy += 7)
+          for (let wx = x + 5; wx < x + w - 4; wx += 6)
+            if (hash(wx, wy) > 0.55) {
+              g.fillStyle = hash(wy, wx) > 0.5 ? "#ff4fd8" : "#39ffb0";
+              g.fillRect(wx, wy, 3, 3);
+            }
+        if (hash(x, 9) > 0.6) {
+          g.fillStyle = T.accent;
+          g.fillRect(x + 4, H - h - 8, w - 8, 4);
         }
       }
-    };
-    palm(60, 120);
-    palm(380, 95);
-    palm(430, 140);
-    palm(800, 110);
-    g.fillStyle = "#12081f";
-    for (let x = 0; x < W; x += 4) g.fillRect(x, VIEW_H - 14 - Math.round(Math.sin(x / 30) * 4 + Math.sin(x / 9) * 2), 4, 30);
+    } else if (id === "forest") {
+      for (let x = 0; x < W; x += 22) {
+        const h = 70 + Math.floor(hash(x, 1) * 70);
+        const bx = x + 11;
+        g.fillStyle = T.mid;
+        for (let k = 0; k < 4; k++) {
+          const ty = H - h + k * (h / 5);
+          const wdt = 10 + k * 6;
+          g.beginPath();
+          g.moveTo(bx, ty - 10);
+          g.lineTo(bx - wdt, ty + 16);
+          g.lineTo(bx + wdt, ty + 16);
+          g.fill();
+        }
+        g.fillRect(bx - 2, H - 40, 4, 40);
+      }
+      g.fillStyle = T.midHi;
+      for (let i = 0; i < 30; i++) g.fillRect(Math.floor(hash(i, 2) * W), 120 + Math.floor(hash(i, 4) * 120), 1, 1);
+    } else if (id === "factory") {
+      for (let x = 0; x < W; x += 80) {
+        const h = 60 + Math.floor(hash(x, 7) * 60);
+        g.fillStyle = T.mid;
+        g.fillRect(x, H - h, 60, h);
+        g.fillRect(x + 10, H - h - 50, 12, 50);
+        g.fillRect(x + 36, H - h - 30, 10, 30);
+        g.fillStyle = T.midHi;
+        g.fillRect(x + 10, H - h - 50, 3, 50);
+        g.fillStyle = "#ffb020";
+        for (let k = 0; k < 4; k++) g.fillRect(x + 10, H - h - 46 + k * 4, 12, 1);
+        g.fillStyle = "#ff3d3d";
+        g.fillRect(x + 14, H - h - 54, 4, 3);
+        for (let wx = x + 6; wx < x + 56; wx += 10)
+          if (hash(wx, x) > 0.4) {
+            g.fillStyle = "#ffb347";
+            g.fillRect(wx, H - h + 14, 5, 6);
+          }
+      }
+    } else {
+      // floating islands
+      for (const [ix, iy, iw] of [
+        [80, 120, 70],
+        [330, 90, 50],
+        [560, 140, 90],
+        [800, 100, 60],
+      ] as const) {
+        g.fillStyle = "#7a8db5";
+        g.beginPath();
+        g.moveTo(ix, iy);
+        g.lineTo(ix + iw, iy);
+        g.lineTo(ix + iw / 2, iy + iw * 0.6);
+        g.fill();
+        g.fillStyle = "#7be36b";
+        g.fillRect(ix, iy - 3, iw, 4);
+      }
+    }
+    layers.push(c);
+  }
+  {
+    const [c, g] = makeCanvas(W, H);
+    g.fillStyle = T.near;
+    if (id === "desert") {
+      const palm = (x: number, h: number) => {
+        for (let i = 0; i < h; i++) g.fillRect(x + Math.round(Math.sin(i / 14) * 4), H - i, 4, 1);
+        const tx = x + Math.round(Math.sin(h / 14) * 4) + 2;
+        const ty = H - h;
+        for (let a = 0; a < 7; a++) {
+          const ang = Math.PI + (a / 6) * Math.PI;
+          for (let r = 0; r < 22; r++) g.fillRect(Math.round(tx + Math.cos(ang) * r), Math.round(ty + Math.sin(ang) * r * 0.5 + (r * r) / 40), 2, 2);
+        }
+      };
+      palm(60, 120);
+      palm(380, 95);
+      palm(430, 140);
+      palm(800, 110);
+    } else if (id === "arcade") {
+      for (let x = 20; x < W; x += 160) {
+        g.fillRect(x, H - 110, 3, 110);
+        g.fillStyle = "#ff4fd8";
+        g.fillRect(x - 10, H - 112, 24, 2);
+        g.fillStyle = T.near;
+      }
+    } else if (id === "forest") {
+      for (let x = 0; x < W; x += 120) {
+        g.fillRect(x + 20, H - 160, 10, 160);
+        g.beginPath();
+        g.arc(x + 25, H - 160, 34, 0, Math.PI * 2);
+        g.fill();
+        g.beginPath();
+        g.arc(x + 50, H - 140, 22, 0, Math.PI * 2);
+        g.fill();
+      }
+    } else if (id === "factory") {
+      g.fillRect(0, H - 120, W, 6);
+      g.fillRect(0, H - 60, W, 4);
+      for (let x = 0; x < W; x += 90) g.fillRect(x, H - 120, 6, 120);
+    } else {
+      g.globalAlpha = 0.7;
+      for (let x = 0; x < W; x += 140) {
+        for (let k = 0; k < 4; k++) {
+          g.beginPath();
+          g.arc(x + k * 18, H - 20 - (k % 2) * 8, 20, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      g.globalAlpha = 1;
+    }
+    if (id !== "sky") for (let x = 0; x < W; x += 4) g.fillRect(x, H - 14 - Math.round(Math.sin(x / 30) * 4 + Math.sin(x / 9) * 2), 4, 30);
     layers.push(c);
   }
   return layers;
+}
+
+interface ThemeAssets {
+  tiles: { top: HTMLCanvasElement[]; inner: HTMLCanvasElement[] };
+  back: HTMLCanvasElement[];
 }
 
 export class Renderer {
@@ -270,10 +514,9 @@ export class Renderer {
   assets: {
     dream: HTMLCanvasElement;
     ghost: HTMLCanvasElement;
-    tiles: { top: HTMLCanvasElement[]; inner: HTMLCanvasElement[] };
-    back: HTMLCanvasElement[];
     vignette: HTMLCanvasElement;
   } | null = null;
+  themes = new Map<ThemeId, ThemeAssets>();
 
   private init() {
     const [vig, vg] = makeCanvas(VIEW_W, VIEW_H);
@@ -285,8 +528,6 @@ export class Renderer {
     this.assets = {
       dream: buildDream(null),
       ghost: buildDream("#ff8a3d"),
-      tiles: buildTiles(),
-      back: buildBackdrop(),
       vignette: vig,
     };
     for (let i = 0; i < 70; i++) this.stars.push({ x: Math.random() * VIEW_W, y: Math.random() * 130, s: Math.random() < 0.15 ? 2 : 1, p: Math.random() * 6 });
@@ -371,10 +612,18 @@ export class Renderer {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, level: Level, signs: Sign[], s: SimState) {
+  draw(ctx: CanvasRenderingContext2D, level: Level, s: SimState) {
     if (!this.assets) this.init();
-    const A = this.assets;
-    if (!A) return;
+    const A0 = this.assets;
+    if (!A0) return;
+    const T = THEMES[level.theme];
+    let TA = this.themes.get(level.theme);
+    if (!TA) {
+      TA = { tiles: buildTiles(T), back: buildBackdrop(level.theme, T) };
+      this.themes.set(level.theme, TA);
+    }
+    const A = { ...A0, ...TA };
+    const signs = level.signs;
     this.t += 1;
     const t = this.t;
     const p = s.player;
@@ -411,13 +660,13 @@ export class Renderer {
 
     // sky
     const grad = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-    grad.addColorStop(0, "#0d0826");
-    grad.addColorStop(0.45, "#3a1752");
-    grad.addColorStop(0.75, "#a33a6e");
-    grad.addColorStop(1, "#ff8a5c");
+    grad.addColorStop(0, T.sky[0]);
+    grad.addColorStop(0.45, T.sky[1]);
+    grad.addColorStop(0.75, T.sky[2]);
+    grad.addColorStop(1, T.sky[3]);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    for (const st of this.stars) {
+    if (T.stars) for (const st of this.stars) {
       const a = 0.4 + 0.6 * Math.abs(Math.sin(t / 40 + st.p));
       ctx.fillStyle = `rgba(255,240,220,${a})`;
       ctx.fillRect(Math.round((st.x - cx * 0.03 + VIEW_W * 4) % VIEW_W), st.y, st.s, st.s);
@@ -426,11 +675,11 @@ export class Renderer {
     const sunX = 330 - cx * 0.04;
     const sunY = 140 - cy * 0.05;
     const sg = ctx.createLinearGradient(0, sunY - 50, 0, sunY + 50);
-    sg.addColorStop(0, "#ffe066");
-    sg.addColorStop(1, "#ff3d8a");
+    sg.addColorStop(0, T.sun[0]);
+    sg.addColorStop(1, T.sun[1]);
     ctx.save();
     ctx.globalAlpha = 0.35;
-    ctx.fillStyle = "#ff6bb0";
+    ctx.fillStyle = T.sunHalo;
     ctx.beginPath();
     ctx.arc(sunX, sunY, 64, 0, Math.PI * 2);
     ctx.fill();
@@ -439,8 +688,8 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(sunX, sunY, 48, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#a33a6e";
-    for (let i = 0; i < 6; i++) ctx.fillRect(sunX - 50, sunY + 6 + i * 7, 100, 1 + Math.floor(i / 2));
+    ctx.fillStyle = T.sky[2];
+    if (level.theme !== "sky") for (let i = 0; i < 6; i++) ctx.fillRect(sunX - 50, sunY + 6 + i * 7, 100, 1 + Math.floor(i / 2));
     ctx.restore();
 
     // parallax layers
@@ -454,8 +703,8 @@ export class Renderer {
     });
     // haze
     const haze = ctx.createLinearGradient(0, VIEW_H * 0.55, 0, VIEW_H);
-    haze.addColorStop(0, "rgba(255,120,140,0)");
-    haze.addColorStop(1, "rgba(255,120,140,0.18)");
+    haze.addColorStop(0, `rgba(${T.haze},0)`);
+    haze.addColorStop(1, `rgba(${T.haze},0.18)`);
     ctx.fillStyle = haze;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 
@@ -480,8 +729,10 @@ export class Renderer {
           if (img) ctx.drawImage(img, x, y);
           // side shading
           if (tileAt(level, tx - 1, ty) !== "#") {
-            ctx.fillStyle = "rgba(255,79,216,0.35)";
+            ctx.fillStyle = T.accent;
+            ctx.globalAlpha = 0.35;
             ctx.fillRect(x, y, 1, TILE);
+            ctx.globalAlpha = 1;
           }
           if (tileAt(level, tx + 1, ty) !== "#") {
             ctx.fillStyle = "rgba(0,0,0,0.35)";
@@ -493,7 +744,7 @@ export class Renderer {
           }
           if (isTop && hash(tx, ty + 5) > 0.8) {
             // little desert plant
-            ctx.fillStyle = "#4fd18b";
+            ctx.fillStyle = T.plant;
             ctx.fillRect(x + 6, y - 3, 1, 3);
             ctx.fillRect(x + 4, y - 2, 1, 2);
             ctx.fillRect(x + 8, y - 2, 1, 2);
@@ -702,7 +953,7 @@ export class Renderer {
         e.y = VIEW_H + 4;
         e.x = Math.random() * VIEW_W;
       }
-      ctx.fillStyle = `rgba(255,180,90,${0.25 + 0.25 * Math.sin(t / 15 + e.p)})`;
+      ctx.fillStyle = `rgba(${T.ember},${0.25 + 0.25 * Math.sin(t / 15 + e.p)})`;
       ctx.fillRect(Math.round((e.x - cx * 0.6 + VIEW_W * 8) % VIEW_W), Math.round(e.y), 1, 1);
     }
     ctx.restore();

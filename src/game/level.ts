@@ -1,14 +1,8 @@
-// Test room built from rectangles so every row stays aligned.
-// Tiles: '.' empty, '#' solid, '^' spike, 'S' spring, 'C' checkpoint, 'G' goal, 'P' start.
+// Levels are built from feasible segments so every gap, wall and spring stays within movement limits.
+// Tiles: '.' empty, '#' solid, '^' spike, 'S' spring, 'C' checkpoint, 'G' goal.
 export const TILE = 16;
 
-export interface Level {
-  width: number;
-  height: number;
-  tiles: string[];
-  startX: number;
-  startY: number;
-}
+export type ThemeId = "desert" | "arcade" | "forest" | "factory" | "sky";
 
 export interface Sign {
   tx: number;
@@ -16,63 +10,177 @@ export interface Sign {
   text: string;
 }
 
-function buildTestRoom(): Level {
-  const W = 100;
-  const H = 16;
-  const g: string[][] = Array.from({ length: H }, () => Array.from({ length: W }, () => "."));
-  const rect = (x0: number, y0: number, x1: number, y1: number, c: string) => {
-    for (let y = y0; y <= y1; y++) {
-      const row = g[y];
-      if (!row) continue;
-      for (let x = x0; x <= x1; x++) if (x >= 0 && x < W) row[x] = c;
-    }
-  };
-  const put = (x: number, y: number, c: string) => rect(x, y, x, y, c);
-
-  rect(0, 0, 0, H - 1, "#"); // left wall
-  rect(W - 1, 0, W - 1, H - 1, "#"); // right wall
-  rect(1, 14, W - 2, 15, "#"); // floor
-
-  // 1) jump gap with spikes
-  rect(20, 14, 22, 15, ".");
-  rect(20, 15, 22, 15, "^");
-  // step up
-  rect(28, 12, 33, 13, "#");
-  // 2) wall-jump chimney
-  rect(35, 3, 35, 11, "#");
-  rect(39, 3, 39, 13, "#");
-  // high platform + checkpoint
-  rect(40, 4, 50, 4, "#");
-  put(43, 3, "C");
-  // 3) dash gap: spikes under it
-  rect(51, 13, 58, 13, "^");
-  rect(59, 4, 66, 5, "#");
-  // checkpoint before bomb wall
-  put(67, 13, "C");
-  // 4) bomb wall
-  rect(70, 9, 84, 13, "#");
-  // 5) slide tunnel (1 tile high)
-  rect(77, 0, 82, 7, "#");
-  // 6) spring to the goal platform
-  put(88, 13, "S");
-  rect(91, 5, 97, 5, "#");
-  put(95, 4, "G");
-
-  put(2, 13, "P");
-  return { width: W, height: H, tiles: g.map((r) => r.join("")), startX: 2, startY: 13 };
+export interface Level {
+  id: string;
+  name: string;
+  theme: ThemeId;
+  width: number;
+  height: number;
+  tiles: string[];
+  startX: number;
+  startY: number;
+  signs: Sign[];
 }
 
-export const TEST_ROOM: Level = buildTestRoom();
+const MAXW = 400;
 
-export const TEST_ROOM_SIGNS: Sign[] = [
-  { tx: 5, ty: 10, text: "يلا نولّعها! ← → للحركة" },
-  { tx: 15, ty: 10, text: "Space للقفز" },
-  { tx: 31, ty: 8, text: "اقفز بين الجدارين" },
-  { tx: 48, ty: 1, text: "اقفز ثم Shift للاندفاع" },
-  { tx: 64, ty: 10, text: "اقفز ثم Z للتفجير" },
-  { tx: 73, ty: 5, text: "↓ وأنت تجري للانزلاق" },
-  { tx: 88, ty: 10, text: "النابض يطيّرك!" },
-];
+class Builder {
+  H: number;
+  g: string[][];
+  x = 1;
+  gy: number;
+  signs: Sign[] = [];
+  constructor(H = 18, gy = 15) {
+    this.H = H;
+    this.gy = gy;
+    this.g = Array.from({ length: H }, () => Array.from({ length: MAXW }, () => "."));
+    this.col(0, 0, "#");
+  }
+  set(x: number, y: number, c: string) {
+    const row = this.g[y];
+    if (row && x >= 0 && x < MAXW) row[x] = c;
+  }
+  col(x: number, from: number, c: string) {
+    for (let y = Math.max(0, from); y < this.H; y++) this.set(x, y, c);
+  }
+  ground(n: number) {
+    for (let i = 0; i < n; i++) this.col(this.x++, this.gy, "#");
+    return this;
+  }
+  /** Normal-jump pit, n ≤ 4. */
+  gap(n: number) {
+    for (let i = 0; i < n; i++) this.set(this.x++, this.H - 1, "^");
+    return this;
+  }
+  /** Jump + dash pit, n ≤ 7. */
+  dashGap(n: number) {
+    return this.gap(n);
+  }
+  step(dh: number) {
+    this.gy -= dh; // ≤ 2 for a plain jump
+    return this;
+  }
+  bombWall(h: number) {
+    this.gy -= h; // ≤ 4 needs jump + bomb
+    return this;
+  }
+  down(h: number) {
+    this.gy += h;
+    return this;
+  }
+  spikes(n: number) {
+    for (let i = 0; i < n; i++) {
+      this.col(this.x, this.gy, "#");
+      this.set(this.x++, this.gy - 1, "^");
+    }
+    return this;
+  }
+  chimney(h: number) {
+    this.col(this.x, this.gy, "#");
+    for (let r = this.gy - h; r <= this.gy - 3; r++) this.set(this.x, r, "#");
+    this.x++;
+    this.ground(3);
+    this.gy -= h;
+    return this;
+  }
+  tunnel(n: number) {
+    for (let i = 0; i < n; i++) {
+      this.col(this.x, this.gy, "#");
+      for (let r = 0; r <= this.gy - 2; r++) this.set(this.x, r, "#");
+      this.x++;
+    }
+    return this;
+  }
+  spring(h: number) {
+    this.col(this.x, this.gy, "#");
+    this.set(this.x++, this.gy - 1, "S");
+    this.ground(2);
+    this.gy -= h; // ≤ 9
+    return this;
+  }
+  checkpoint() {
+    this.set(this.x, this.gy - 1, "C");
+    return this;
+  }
+  sign(text: string, dy = -4) {
+    this.signs.push({ tx: this.x, ty: this.gy + dy, text });
+    return this;
+  }
+  goal() {
+    this.ground(2);
+    this.set(this.x, this.gy - 1, "G");
+    this.ground(5);
+    return this;
+  }
+  build(id: string, name: string, theme: ThemeId): Level {
+    this.col(this.x, 0, "#");
+    const width = this.x + 1;
+    return {
+      id,
+      name,
+      theme,
+      width,
+      height: this.H,
+      tiles: this.g.map((r) => r.slice(0, width).join("")),
+      startX: 2,
+      startY: 14,
+      signs: this.signs,
+    };
+  }
+}
+
+function testRoom(): Level {
+  const b = new Builder();
+  b.sign("يلا نولّعها! ← → للحركة").ground(8).sign("Space للقفز").ground(4).gap(3).ground(5).step(2).ground(4);
+  b.checkpoint().ground(2).sign("اقفز بين الجدارين", -8).ground(1).chimney(6).ground(3).sign("اقفز ثم Shift للاندفاع");
+  b.ground(3).dashGap(6).ground(4).down(6).checkpoint().ground(2).sign("اقفز ثم Z للتفجير", -6).ground(2).bombWall(4);
+  b.ground(2).sign("↓ وأنت تجري للانزلاق", -3).ground(2).tunnel(4).ground(2).down(3).ground(2).sign("النابض يطيّرك!").spring(6);
+  b.ground(3).goal();
+  return b.build("test", "غرفة التجربة", "desert");
+}
+
+function desert(): Level {
+  const b = new Builder();
+  b.ground(8).gap(3).ground(5).step(2).ground(4).gap(3).ground(4).spikes(2).ground(4).checkpoint().ground(3);
+  b.chimney(6).ground(6).dashGap(6).ground(4).down(6).ground(5).checkpoint().ground(2).bombWall(4).ground(4);
+  b.tunnel(4).ground(3).down(3).ground(3).spring(6).ground(3).goal();
+  return b.build("w1", "صحراء النيون", "desert");
+}
+
+function arcade(): Level {
+  const b = new Builder();
+  b.ground(6).gap(4).ground(3).step(2).gap(2).ground(2).step(2).ground(3).dashGap(7).ground(3).spring(7);
+  b.ground(4).down(8).checkpoint().ground(3).spikes(3).ground(3).gap(3).ground(3).bombWall(4).ground(3);
+  b.dashGap(6).ground(3).down(4).ground(2).spring(5).ground(2).goal();
+  return b.build("w2", "مدينة الأركيد", "arcade");
+}
+
+function forest(): Level {
+  const b = new Builder();
+  b.ground(6).chimney(5).ground(3).gap(3).ground(3).down(5).ground(3).checkpoint().ground(2).chimney(8);
+  b.ground(4).dashGap(7).ground(3).down(6).ground(2).tunnel(3).ground(3).checkpoint().ground(2).bombWall(4);
+  b.ground(3).gap(4).ground(3).spikes(2).ground(3).goal();
+  return b.build("w3", "غابة الفيوز", "forest");
+}
+
+function factory(): Level {
+  const b = new Builder();
+  b.ground(6).spikes(3).ground(3).tunnel(4).ground(3).gap(4).ground(3).checkpoint().ground(2).bombWall(4);
+  b.ground(2).spikes(2).ground(3).dashGap(7).ground(3).down(4).ground(3).tunnel(5).ground(2).checkpoint().ground(2);
+  b.chimney(7).ground(4).dashGap(6).ground(2).down(5).ground(3).spikes(3).ground(3).goal();
+  return b.build("w4", "مصنع المفاعل", "factory");
+}
+
+function sky(): Level {
+  const b = new Builder();
+  b.ground(5).gap(4).ground(2).gap(4).ground(2).dashGap(7).ground(3).spring(8).ground(3).checkpoint().ground(2);
+  b.dashGap(7).ground(2).down(4).gap(3).ground(2).bombWall(4).ground(2).dashGap(6).ground(2).down(6);
+  b.checkpoint().ground(2).chimney(7).ground(3).dashGap(7).ground(3).goal();
+  return b.build("w5", "جزر السماء", "sky");
+}
+
+export const TEST_ROOM: Level = testRoom();
+export const WORLDS: Level[] = [desert(), arcade(), forest(), factory(), sky()];
 
 export function tileAt(level: Level, tx: number, ty: number): string {
   if (tx < 0 || tx >= level.width) return "#";
