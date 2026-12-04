@@ -61,7 +61,7 @@ class Builder {
     return this;
   }
   bombWall(h: number) {
-    this.gy -= h; // ≤ 4 needs jump + bomb
+    this.gy -= h; // ≤ 4 needs jump + double jump
     return this;
   }
   down(h: number) {
@@ -133,7 +133,7 @@ function testRoom(): Level {
   const b = new Builder();
   b.sign("يلا نولّعها! ← → للحركة").ground(8).sign("Space للقفز").ground(4).gap(3).ground(5).step(2).ground(4);
   b.checkpoint().ground(2).sign("اقفز بين الجدارين", -8).ground(1).chimney(6).ground(3).sign("اقفز ثم Shift للاندفاع");
-  b.ground(3).dashGap(6).ground(4).down(6).checkpoint().ground(2).sign("اقفز ثم Z للتفجير", -6).ground(2).bombWall(4);
+  b.ground(3).dashGap(6).ground(4).down(6).checkpoint().ground(2).sign("اقفز مرتين للتفجير", -6).ground(2).bombWall(4);
   b.ground(2).sign("↓ وأنت تجري للانزلاق", -3).ground(2).tunnel(4).ground(2).down(3).ground(2).sign("النابض يطيّرك!").spring(6);
   b.ground(3).goal();
   return b.build("test", "غرفة التجربة", "desert");

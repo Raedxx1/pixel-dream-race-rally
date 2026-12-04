@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { IN_BOMB, IN_DASH, IN_JUMP, IN_RIGHT } from "@/game/input";
+import { IN_DASH, IN_JUMP, IN_RIGHT } from "@/game/input";
 import { TEST_ROOM, WORLDS } from "@/game/level";
 import { decodeRLE, encodeRLE, replay, verifyReplay } from "@/game/recorder";
 import { consumeSteps, createSim, hashState, step } from "@/game/sim";
@@ -11,7 +11,6 @@ function script(): number[] {
     let v = IN_RIGHT;
     if (i % 50 < 12) v |= IN_JUMP;
     if (i % 90 === 20) v |= IN_DASH;
-    if (i % 130 === 30) v |= IN_BOMB;
     f.push(v);
   }
   return f;
@@ -73,5 +72,24 @@ describe("worlds", () => {
       expect(s.player.onGround).toBe(true);
       expect(s.deaths).toBe(0);
     }
+  });
+
+  it("jump pressed in the air triggers exactly one double jump per airtime", () => {
+    const s = createSim(TEST_ROOM);
+    for (let i = 0; i < 40; i++) step(TEST_ROOM, s, 0); // settle on ground
+    const press = (n: number) => {
+      for (let i = 0; i < n; i++) step(TEST_ROOM, s, IN_JUMP);
+      for (let i = 0; i < 3; i++) step(TEST_ROOM, s, 0);
+    };
+    press(2); // ground jump
+    for (let i = 0; i < 10; i++) step(TEST_ROOM, s, 0);
+    expect(s.player.onGround).toBe(false);
+    step(TEST_ROOM, s, IN_JUMP);
+    expect(s.player.bombAvailable).toBe(false);
+    expect(s.player.vy).toBeLessThan(0);
+    const vyAfter = s.player.vy;
+    step(TEST_ROOM, s, 0);
+    step(TEST_ROOM, s, IN_JUMP); // third press does nothing
+    expect(s.player.vy).toBeGreaterThan(vyAfter);
   });
 });

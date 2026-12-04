@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { IN_BOMB, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
+import { IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
 import { TEST_ROOM, WORLDS, type Level } from "@/game/level";
+import { audio, loadAudioSettings, DEFAULT_AUDIO, type AudioSettings } from "@/game/audio";
 import { InputRecorder, verifyReplay } from "@/game/recorder";
 import { Renderer, VIEW_H, VIEW_W } from "@/game/render";
-import { consumeSteps, createSim, formatTime, hashState, step, EV_FINISH, type SimState } from "@/game/sim";
+import { consumeSteps, createSim, formatTime, hashState, step, EV_BOMB, EV_CHECKPOINT, EV_DASH, EV_DIE, EV_FINISH, EV_JUMP, EV_SPRING, EV_WALLJUMP, type SimState } from "@/game/sim";
 import { AR } from "@/game/strings.ar";
 
 const KEYMAP: Record<string, number> = {
@@ -20,7 +21,7 @@ const KEYMAP: Record<string, number> = {
   ShiftLeft: IN_DASH,
   ShiftRight: IN_DASH,
   KeyX: IN_DASH,
-  KeyZ: IN_BOMB,
+  KeyZ: IN_JUMP,
 };
 
 const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...WORLDS];
@@ -37,6 +38,9 @@ interface Split {
 type Screen =
   | { kind: "menu" }
   | { kind: "select" }
+  | { kind: "top" }
+  | { kind: "contest" }
+  | { kind: "settings" }
   | { kind: "play" }
   | { kind: "levelDone"; split: Split }
   | { kind: "runDone" };
@@ -45,6 +49,8 @@ interface Hud {
   frames: number;
   deaths: number;
 }
+
+const BEST_KEY = "xdm-best-run";
 
 export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -60,6 +66,33 @@ export function GameCanvas() {
   const [splits, setSplits] = useState<Split[]>([]);
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
   const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0 });
+  const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
+  const [best, setBest] = useState<number | null>(null);
+
+  useEffect(() => {
+    const s = loadAudioSettings();
+    setSound(s);
+    audio.setSettings(s);
+    const b = Number(localStorage.getItem(BEST_KEY));
+    if (b > 0) setBest(b);
+    const unlock = () => {
+      audio.unlock();
+      audio.playMusic(screenRef.current.kind === "play" ? levelRef.current.theme : "menu");
+    };
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      audio.stopMusic();
+    };
+  }, []);
+
+  const changeSound = (patch: Partial<AudioSettings>) => {
+    const next = { ...sound, ...patch };
+    setSound(next);
+    audio.setSettings(next);
+  };
 
   const levels = mode === "speedrun" ? WORLDS : PRACTICE_LEVELS;
   const level = levels[levelIdx] ?? TEST_ROOM;
@@ -75,6 +108,7 @@ export function GameCanvas() {
     runningRef.current = true;
     setHud({ frames: 0, deaths: 0 });
     setScreen({ kind: "play" });
+    audio.playMusic(lv.theme);
   }, []);
 
   const startSpeedrun = useCallback(() => {
@@ -97,6 +131,7 @@ export function GameCanvas() {
   const toMenu = useCallback(() => {
     runningRef.current = false;
     setScreen({ kind: "menu" });
+    audio.playMusic("menu");
   }, []);
 
   const nextLevel = useCallback(() => {
@@ -125,9 +160,17 @@ export function GameCanvas() {
       runningRef.current = false;
       setSplits((prev) => [...prev, split]);
       const isLast = mode === "speedrun" && levelIdx === WORLDS.length - 1;
+      if (isLast) {
+        const total = doneFrames + split.frames;
+        setBest((b) => {
+          if (b !== null && b <= total) return b;
+          localStorage.setItem(BEST_KEY, String(total));
+          return total;
+        });
+      }
       setScreen(isLast ? { kind: "runDone" } : { kind: "levelDone", split });
     },
-    [mode, levelIdx],
+    [mode, levelIdx, doneFrames],
   );
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
@@ -144,7 +187,7 @@ export function GameCanvas() {
         actionsRef.current.toMenu();
         return;
       }
-      if (e.code === "KeyR" && sc !== "menu" && sc !== "select") {
+      if (e.code === "KeyR" && sc !== "menu" && sc !== "select" && sc !== "top" && sc !== "contest" && sc !== "settings") {
         actionsRef.current.restart();
         return;
       }
@@ -202,6 +245,14 @@ export function GameCanvas() {
           recRef.current.push(input);
           step(lv, s, input);
           rendererRef.current.onEvents(s, reduced);
+          const ev = s.events;
+          if (ev & EV_BOMB) audio.sfx("boom");
+          else if (ev & (EV_JUMP | EV_WALLJUMP)) audio.sfx("jump");
+          if (ev & EV_DASH) audio.sfx("dash");
+          if (ev & EV_DIE) audio.sfx("die");
+          if (ev & EV_SPRING) audio.sfx("spring");
+          if (ev & EV_CHECKPOINT) audio.sfx("checkpoint");
+          if (ev & EV_FINISH) audio.sfx("finish");
           if (s.events & EV_FINISH) {
             onFinishRef.current({
               name: lv.name,
@@ -239,6 +290,8 @@ export function GameCanvas() {
 
   const bigBtn = "rounded-xl bg-primary px-8 py-3 text-2xl font-black text-primary-foreground hover:brightness-110";
   const ghostBtn = "rounded-xl border-2 border-primary/50 bg-card/60 px-6 py-3 text-xl font-bold hover:bg-card";
+  const menuBtn = "rounded-xl border-2 border-primary/50 bg-card/80 px-2 py-2 text-sm font-bold hover:border-primary hover:bg-card md:py-3 md:text-lg";
+  const panel = "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/85 p-3 text-center backdrop-blur-sm";
   const playing = screen.kind === "play";
   const totalFrames = mode === "speedrun" ? doneFrames + (playing ? hud.frames : 0) : hud.frames;
 
@@ -252,7 +305,7 @@ export function GameCanvas() {
           </span>
         </div>
         <div className="text-center text-lg" data-testid="hud-level">
-          {screen.kind === "menu" || screen.kind === "select"
+          {!["play", "levelDone", "runDone"].includes(screen.kind)
             ? ""
             : mode === "speedrun"
               ? `${AR.level} ${levelIdx + 1}/${WORLDS.length} · ${level.name}`
@@ -273,18 +326,75 @@ export function GameCanvas() {
         />
 
         {screen.kind === "menu" && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 rounded-xl bg-background/70 p-4 text-center backdrop-blur-sm">
-            <p className="text-3xl font-black text-primary md:text-5xl">{AR.title}</p>
-            <div className="grid w-full max-w-xl gap-4 sm:grid-cols-2">
-              <button type="button" onClick={startSpeedrun} className="rounded-2xl border-4 border-primary bg-primary/90 p-5 text-primary-foreground hover:brightness-110">
-                <span className="block text-3xl font-black">{AR.speedrun}</span>
-                <span className="mt-1 block text-sm font-bold">{AR.speedrunDesc}</span>
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/70 p-3 text-center backdrop-blur-sm md:gap-4">
+            <p className="text-3xl font-black text-primary drop-shadow-[0_0_18px_var(--primary)] md:text-6xl">{AR.title}</p>
+            <div className="grid w-full max-w-xl gap-3 sm:grid-cols-2">
+              <button type="button" onClick={startSpeedrun} className="rounded-2xl border-4 border-primary bg-primary/90 p-3 text-primary-foreground hover:brightness-110 md:p-5">
+                <span className="block text-2xl font-black md:text-3xl">{AR.speedrun}</span>
+                <span className="mt-1 block text-xs font-bold md:text-sm">{AR.speedrunDesc}</span>
               </button>
-              <button type="button" onClick={() => setScreen({ kind: "select" })} className="rounded-2xl border-4 border-accent bg-card/80 p-5 hover:bg-card">
-                <span className="block text-3xl font-black text-accent">{AR.practice}</span>
-                <span className="mt-1 block text-sm font-bold text-muted-foreground">{AR.practiceDesc}</span>
+              <button type="button" onClick={() => setScreen({ kind: "select" })} className="rounded-2xl border-4 border-accent bg-card/80 p-3 hover:bg-card md:p-5">
+                <span className="block text-2xl font-black text-accent md:text-3xl">{AR.practice}</span>
+                <span className="mt-1 block text-xs font-bold text-muted-foreground md:text-sm">{AR.practiceDesc}</span>
               </button>
             </div>
+            <div className="grid w-full max-w-xl grid-cols-3 gap-2 md:gap-3">
+              <button type="button" onClick={() => setScreen({ kind: "top" })} className={menuBtn}>🏆 {AR.topPlayers}</button>
+              <button type="button" onClick={() => setScreen({ kind: "contest" })} className={menuBtn}>💰 {AR.contest}</button>
+              <button type="button" onClick={() => setScreen({ kind: "settings" })} className={menuBtn}>⚙️ {AR.settings}</button>
+            </div>
+            <p className="text-xs font-bold text-muted-foreground md:text-sm">{AR.developer}: <span className="text-accent">{AR.devName}</span></p>
+          </div>
+        )}
+
+        {screen.kind === "top" && (
+          <div className={panel}>
+            <p className="text-2xl font-black text-primary md:text-4xl">🏆 {AR.topPlayers}</p>
+            <div className="w-full max-w-md rounded-xl border-2 border-primary/40 bg-card/80 p-4">
+              <p className="text-sm text-muted-foreground">{AR.yourBest}</p>
+              <p className="text-3xl font-black text-accent" dir="ltr">{best !== null ? formatTime(best) : "--:--.---"}</p>
+            </div>
+            <p className="max-w-md text-sm text-muted-foreground">{AR.topSoon}</p>
+            <button type="button" onClick={toMenu} className={ghostBtn}>{AR.back}</button>
+          </div>
+        )}
+
+        {screen.kind === "contest" && (
+          <div className={panel}>
+            <p className="text-2xl font-black text-primary md:text-4xl">💰 {AR.contestTitle}</p>
+            <ul className="w-full max-w-lg space-y-1.5 text-start text-sm font-bold md:text-base">
+              {AR.contestRules.map((r) => (
+                <li key={r} className="rounded-lg bg-card/80 px-3 py-1.5">• {r}</li>
+              ))}
+            </ul>
+            <button type="button" onClick={toMenu} className={ghostBtn}>{AR.back}</button>
+          </div>
+        )}
+
+        {screen.kind === "settings" && (
+          <div className={panel}>
+            <p className="text-2xl font-black text-primary md:text-4xl">⚙️ {AR.settings}</p>
+            <div className="w-full max-w-md space-y-4 rounded-xl border-2 border-primary/40 bg-card/80 p-4">
+              {(["music", "sfx"] as const).map((k) => (
+                <label key={k} className="block text-start">
+                  <span className="flex justify-between font-bold">
+                    <span>{k === "music" ? AR.music : AR.sfx}</span>
+                    <span className="tabular-nums text-accent">{Math.round(sound[k] * 100)}%</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(sound[k] * 100)}
+                    onChange={(e) => changeSound({ [k]: Number(e.target.value) / 100 })}
+                    onPointerUp={() => k === "sfx" && audio.sfx("jump")}
+                    className="mt-1 w-full accent-primary"
+                    aria-label={k === "music" ? AR.music : AR.sfx}
+                  />
+                </label>
+              ))}
+            </div>
+            <button type="button" onClick={toMenu} className={ghostBtn}>{AR.back}</button>
           </div>
         )}
 
@@ -383,7 +493,6 @@ export function GameCanvas() {
           {touchBtn(IN_RIGHT, "→")}
         </div>
         <div className="flex gap-2">
-          {touchBtn(IN_BOMB, "💥")}
           {touchBtn(IN_DASH, "⚡")}
           {touchBtn(IN_JUMP, "قفز", "min-w-20")}
         </div>

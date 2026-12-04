@@ -39,3 +39,5 @@ use the editor.
 - Levels are composed with the segment Builder in src/game/level.ts (gap ≤4, dashGap ≤7, step ≤2, bombWall ≤4, spring ≤9 tiles) so every layout stays within movement limits; tune limits there, not per level.
 - Speedrun = one sim + input log per world; the run total is the sum of per-world finish frames (timer pauses between worlds).
 - World look lives in THEMES in src/game/render.ts keyed by Level.theme; sim never reads theme.
+- Audio lives in src/game/audio.ts (WebAudio synth, one track per ThemeId + menu); GameCanvas maps sim event flags to sfx so audio never touches the sim.
+- The old bomb button is now a mid-air double jump on the jump key (EV_BOMB still marks it); bombWall heights rely on C.bombV.

@@ -1,6 +1,6 @@
 // Deterministic fixed-step simulation (60 steps/s). Integer math only:
 // positions and velocities are in subpixels (1px = 256). No clocks, no randomness.
-import { IN_BOMB, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
+import { IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
 import { TILE, tileAt, type Level } from "./level";
 
 export const SUB = 256;
@@ -253,18 +253,6 @@ export function step(level: Level, s: SimState, input: number): SimState {
     s.events |= EV_DASH;
   }
 
-  // bomb jump
-  if (pressed & IN_BOMB && p.bombAvailable) {
-    p.bombAvailable = false;
-    p.dashTimer = 0;
-    p.slideTimer = 0;
-    p.vy = Math.min(p.vy, -C.bombV);
-    p.vx += p.facing * C.bombPush;
-    p.canCut = false;
-    p.coyote = 0;
-    s.events |= EV_BOMB;
-  }
-
   if (p.dashTimer > 0) {
     p.dashTimer -= 1;
     if (p.dashTimer === 0) {
@@ -308,6 +296,15 @@ export function step(level: Level, s: SimState, input: number): SimState {
         p.jumpBuffer = 0;
         p.canCut = true;
         s.events |= EV_WALLJUMP;
+      } else if (p.bombAvailable) {
+        // double jump: a mid-air fuse blast (one per airtime, refilled on ground/spring)
+        p.bombAvailable = false;
+        p.slideTimer = 0;
+        p.vy = Math.min(p.vy, -C.bombV);
+        p.vx += p.facing * C.bombPush;
+        p.jumpBuffer = 0;
+        p.canCut = false;
+        s.events |= EV_BOMB;
       }
     }
 
