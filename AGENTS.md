@@ -41,3 +41,5 @@ use the editor.
 - World look lives in THEMES in src/game/render.ts keyed by Level.theme; sim never reads theme.
 - Audio lives in src/game/audio.ts (WebAudio synth, one track per ThemeId + menu); GameCanvas maps sim event flags to sfx so audio never touches the sim.
 - The old bomb button is now a mid-air double jump on the jump key (EV_BOMB still marks it); bombWall heights rely on C.bombV.
+- Official runs require an authenticated profile, an active server-created run row, and a canvas MediaRecorder video; server submission replays all five input logs before marking the run pending.
+- Approved results are public one-per-player; pending videos are private to their owner and reviewers, and moderator decisions go through the transactional review_speedrun RPC with audit history.

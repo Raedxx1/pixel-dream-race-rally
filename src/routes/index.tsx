@@ -5,10 +5,17 @@ import { GameCanvas } from "@/components/game/GameCanvas";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "اكس دريم مومب — غرفة التجربة" },
-      { name: "description", content: "لعبة سباق منصات بالبكسل آرت بطلها قنبلة دريم. جرّب كل الحركات في غرفة التجربة." },
-      { property: "og:title", content: "اكس دريم مومب — غرفة التجربة" },
-      { property: "og:description", content: "لعبة سباق منصات بالبكسل آرت بطلها قنبلة دريم." },
+      { title: "اكس دريم مومب — سبيد رن وتدريب" },
+      {
+        name: "description",
+        content:
+          "لعبة منصات بالبكسل آرت: خمسة عوالم، سبيد رن بفيديو تلقائي، تدريب حر، وقائمة نتائج يراجعها المشرفون.",
+      },
+      { property: "og:title", content: "اكس دريم مومب — سبيد رن وتدريب" },
+      {
+        property: "og:description",
+        content: "خلّص العوالم الخمسة، سجّل جولتك بالفيديو، ونافس على أسرع وقت معتمد.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
