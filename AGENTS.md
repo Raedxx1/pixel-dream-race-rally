@@ -33,3 +33,6 @@ use the editor.
 - Keep the existing TanStack Start shell and use Canvas 2D for gameplay with framework-independent fixed-step simulation modules; browser replay and server verification must share identical rules.
 - Use Lovable Cloud for authenticated persistence and server functions for run verification when the backend milestone begins; the deployed runtime cannot host Express or native SQLite.
 - Keep cosmetic rendering and audio separate from deterministic integer simulation; visual randomness must never change official run results.
+- Simulation lives in src/game (sim.ts, level.ts, input.ts, recorder.ts): pure TS, integer subpixels (1px=256), no React/DOM imports — so the server can replay the same files later.
+- Renderer (src/game/render.ts) only reads sim state and per-step event flags; cosmetic randomness stays there.
+- Input logs are one byte per fixed step, RLE-encoded; hashState() is the replay comparison key.

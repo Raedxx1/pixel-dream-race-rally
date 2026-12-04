@@ -1,0 +1,18 @@
+export const AR = {
+  title: "اكس دريم مومب",
+  subtitle: "غرفة التجربة — جرّب كل الحركات",
+  time: "الوقت",
+  deaths: "الطيحات",
+  start: "اضغط أي زر وابدأ",
+  finish: "كذا الشغل!",
+  again: "سباق ثاني",
+  verified: "الإعادة طابقت الجولة ✓ (تحقق محلي)",
+  mismatch: "الإعادة ما طابقت ✗",
+  checkpoint: "نقطة حفظ!",
+  die: "الأرض اشتاقت لي!",
+  controls: "الأسهم أو A/D حركة · Space قفز · Shift أو X اندفاع · Z تفجير · ↓ انزلاق · R إعادة",
+  pause: "إيقاف مؤقت",
+  resume: "كمّل",
+  frames: "إطار",
+  replaySize: "حجم السجل",
+} as const;
