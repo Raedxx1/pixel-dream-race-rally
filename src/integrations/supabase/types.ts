@@ -125,6 +125,9 @@ export type Database = {
         Row: {
           created_at: string
           deaths: number | null
+          deleted_at: string | null
+          deleted_by: string | null
+          deleted_from_status: string | null
           game_version: string
           id: string
           review_note: string | null
@@ -140,6 +143,9 @@ export type Database = {
         Insert: {
           created_at?: string
           deaths?: number | null
+          deleted_at?: string | null
+          deleted_by?: string | null
+          deleted_from_status?: string | null
           game_version?: string
           id?: string
           review_note?: string | null
@@ -154,6 +160,9 @@ export type Database = {
         Update: {
           created_at?: string
           deaths?: number | null
+          deleted_at?: string | null
+          deleted_by?: string | null
+          deleted_from_status?: string | null
           game_version?: string
           id?: string
           review_note?: string | null
@@ -166,6 +175,13 @@ export type Database = {
           video_path?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "speedruns_deleted_by_fkey"
+            columns: ["deleted_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "speedruns_reviewed_by_fkey"
             columns: ["reviewed_by"]
@@ -206,6 +222,19 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_delete_speedrun: { Args: { _run_id: string }; Returns: undefined }
+      admin_edit_speedrun: {
+        Args: {
+          _deaths: number
+          _note?: string
+          _run_id: string
+          _status: string
+          _total_frames: number
+        }
+        Returns: undefined
+      }
+      admin_purge_speedrun: { Args: { _run_id: string }; Returns: string }
+      admin_restore_speedrun: { Args: { _run_id: string }; Returns: undefined }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
