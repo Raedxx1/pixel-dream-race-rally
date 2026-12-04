@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Game architecture
+- Keep the existing TanStack Start shell and use Canvas 2D for gameplay with framework-independent fixed-step simulation modules; browser replay and server verification must share identical rules.
+- Use Lovable Cloud for authenticated persistence and server functions for run verification when the backend milestone begins; the deployed runtime cannot host Express or native SQLite.
+- Keep cosmetic rendering and audio separate from deterministic integer simulation; visual randomness must never change official run results.
