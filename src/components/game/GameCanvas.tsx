@@ -54,6 +54,7 @@ const BEST_KEY = "xdm-best-run";
 
 export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef(0);
   const touchRef = useRef(0);
   const levelRef = useRef<Level>(WORLDS[0] ?? TEST_ROOM);
@@ -68,6 +69,7 @@ export function GameCanvas() {
   const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0 });
   const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
   const [best, setBest] = useState<number | null>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
     const s = loadAudioSettings();
@@ -271,6 +273,26 @@ export function GameCanvas() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  // Fit the play field to the largest 16:9 box the page can offer, so the game fills the screen
+  // without stretching the pixel art.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const fit = () => {
+      const r = el.getBoundingClientRect();
+      const w = Math.max(1, Math.min(r.width, (r.height * VIEW_W) / VIEW_H));
+      setBox({ w, h: (w * VIEW_H) / VIEW_W });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, []);
+
   const touchBtn = (bit: number, label: string, cls = "") => (
     <button
       type="button"
@@ -294,36 +316,25 @@ export function GameCanvas() {
   const panel = "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/85 p-3 text-center backdrop-blur-sm";
   const playing = screen.kind === "play";
   const totalFrames = mode === "speedrun" ? doneFrames + (playing ? hud.frames : 0) : hud.frames;
+  const totalDeaths = (mode === "speedrun" ? doneDeaths : 0) + (playing ? hud.deaths : 0);
+  const showHud = screen.kind === "play" || screen.kind === "levelDone" || screen.kind === "runDone";
+  const levelLabel =
+    mode === "speedrun" ? `${AR.level} ${levelIdx + 1}/${WORLDS.length} · ${level.name}` : level.name;
 
   return (
-    <div className="flex w-full flex-col items-center gap-3">
-      <div className="grid w-full max-w-[960px] grid-cols-3 items-center gap-4 font-bold">
-        <div className="text-lg" data-testid="hud-time">
-          {mode === "speedrun" ? AR.total : AR.time}:{" "}
-          <span className="tabular-nums text-primary" dir="ltr">
-            {formatTime(totalFrames)}
-          </span>
-        </div>
-        <div className="text-center text-lg" data-testid="hud-level">
-          {!["play", "levelDone", "runDone"].includes(screen.kind)
-            ? ""
-            : mode === "speedrun"
-              ? `${AR.level} ${levelIdx + 1}/${WORLDS.length} · ${level.name}`
-              : level.name}
-        </div>
-        <div className="text-end text-lg" data-testid="hud-deaths">
-          {AR.deaths}:{" "}
-          <span className="tabular-nums text-primary">{(mode === "speedrun" ? doneDeaths : 0) + (playing ? hud.deaths : 0)}</span>
-        </div>
-      </div>
-      <div className="relative w-full max-w-[960px]">
-        <canvas
-          ref={canvasRef}
-          width={VIEW_W}
-          height={VIEW_H}
-          className="block aspect-video w-full rounded-xl border-4 border-primary/40 bg-black shadow-[0_0_60px_-10px_var(--primary)] [image-rendering:pixelated]"
-          aria-label="ساحة اللعب"
-        />
+    <div className="flex h-full w-full min-h-0 flex-col gap-2">
+      <div ref={areaRef} className="relative flex min-h-0 flex-1 items-center justify-center">
+        <div
+          className="relative aspect-video max-h-full max-w-full w-full overflow-hidden rounded-xl border-4 border-primary/40 bg-black shadow-[0_0_60px_-10px_var(--primary)]"
+          style={box.w > 0 ? { width: box.w, height: box.h } : undefined}
+        >
+          <canvas
+            ref={canvasRef}
+            width={VIEW_W}
+            height={VIEW_H}
+            className="absolute inset-0 block h-full w-full bg-black [image-rendering:pixelated]"
+            aria-label="ساحة اللعب"
+          />
 
         {screen.kind === "menu" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/70 p-3 text-center backdrop-blur-sm md:gap-4">
@@ -482,10 +493,38 @@ export function GameCanvas() {
             </div>
           </div>
         )}
+
+        {showHud && (
+          <>
+            <div
+              className="pointer-events-none absolute left-2 top-2 rounded-lg bg-background/80 px-2 py-0.5 text-sm font-black shadow-lg md:left-3 md:top-3 md:px-3 md:py-1 md:text-lg"
+              data-testid="hud-time"
+            >
+              <span className="text-muted-foreground">{mode === "speedrun" ? AR.total : AR.time}</span>{" "}
+              <span className="tabular-nums text-primary" dir="ltr">
+                {formatTime(totalFrames)}
+              </span>
+            </div>
+            <div
+              className="pointer-events-none absolute right-2 top-2 rounded-lg bg-background/80 px-2 py-0.5 text-sm font-black shadow-lg md:right-3 md:top-3 md:px-3 md:py-1 md:text-lg"
+              data-testid="hud-deaths"
+            >
+              <span className="text-muted-foreground">{AR.deaths}</span>{" "}
+              <span className="tabular-nums text-primary">{totalDeaths}</span>
+            </div>
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-2 text-center text-xs font-bold text-muted-foreground drop-shadow-[0_1px_2px_black] md:bottom-3 md:text-sm"
+              data-testid="hud-level"
+            >
+              {levelLabel}
+            </div>
+          </>
+        )}
+        </div>
       </div>
-      <p className="hidden text-sm text-muted-foreground md:block">{AR.controls}</p>
+      <p className="hidden text-center text-xs text-muted-foreground md:block">{AR.controls}</p>
       {/* Touch controls: left cluster = movement, right cluster = actions (screen order in LTR). */}
-      <div dir="ltr" className="flex w-full max-w-[960px] items-end justify-between gap-4 md:hidden">
+      <div dir="ltr" className="flex w-full items-end justify-between gap-4 px-1 pb-1 md:hidden">
         <div className="flex gap-2">
           {touchBtn(IN_LEFT, "←")}
           {touchBtn(IN_DOWN, "↓")}
