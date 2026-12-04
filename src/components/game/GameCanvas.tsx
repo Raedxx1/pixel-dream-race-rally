@@ -297,7 +297,7 @@ export function GameCanvas() {
     <button
       type="button"
       aria-label={label}
-      className={`flex h-14 min-w-14 touch-none select-none items-center justify-center rounded-xl border-2 border-primary/60 bg-card/70 px-3 text-lg font-bold text-foreground active:bg-primary active:text-primary-foreground ${cls}`}
+      className={`flex h-14 min-w-12 touch-none select-none items-center justify-center rounded-xl border-2 border-primary/60 bg-card/70 px-2 text-base font-bold text-foreground active:bg-primary active:text-primary-foreground ${cls}`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         touchRef.current |= bit;
@@ -513,10 +513,12 @@ export function GameCanvas() {
               <span className="tabular-nums text-primary">{totalDeaths}</span>
             </div>
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-2 text-center text-xs font-bold text-muted-foreground drop-shadow-[0_1px_2px_black] md:bottom-3 md:text-sm"
+              className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center md:bottom-3"
               data-testid="hud-level"
             >
-              {levelLabel}
+              <span className="rounded-lg bg-background/70 px-2 py-0.5 text-xs font-bold text-muted-foreground md:text-sm">
+                {levelLabel}
+              </span>
             </div>
           </>
         )}
@@ -524,7 +526,7 @@ export function GameCanvas() {
       </div>
       <p className="hidden text-center text-xs text-muted-foreground md:block">{AR.controls}</p>
       {/* Touch controls: left cluster = movement, right cluster = actions (screen order in LTR). */}
-      <div dir="ltr" className="flex w-full items-end justify-between gap-4 px-1 pb-1 md:hidden">
+      <div dir="ltr" className="flex w-full items-end justify-between gap-1 px-1 pb-1 md:hidden">
         <div className="flex gap-2">
           {touchBtn(IN_LEFT, "←")}
           {touchBtn(IN_DOWN, "↓")}
@@ -533,7 +535,7 @@ export function GameCanvas() {
         </div>
         <div className="flex gap-2">
           {touchBtn(IN_DASH, "⚡")}
-          {touchBtn(IN_JUMP, "قفز", "min-w-20")}
+          {touchBtn(IN_JUMP, "قفز", "px-4")}
         </div>
       </div>
     </div>
