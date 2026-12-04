@@ -142,7 +142,7 @@ export const getLeaderboard = createServerFn({ method: "GET" })
     const [{ data: rows, error }, { count, error: countError }] = await Promise.all([
       supabase
         .from("speedruns")
-        .select("id, total_frames, deaths, submitted_at, profiles!inner(display_name, avatar_path)")
+        .select("id, total_frames, deaths, submitted_at, profiles!speedruns_user_id_fkey!inner(display_name, avatar_path)")
         .eq("status", "approved")
         .order("total_frames", { ascending: true })
         .range(from, from + PAGE_SIZE - 1),

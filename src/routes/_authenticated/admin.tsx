@@ -82,7 +82,7 @@ function AdminPage() {
         {query.isLoading && <p className="mt-10 text-center">جارٍ تحميل الطلبات...</p>}
         {query.isError && (
           <div className="mt-10 rounded-2xl border border-destructive bg-card p-6 text-center">
-            <p className="font-bold text-destructive">هذه الصفحة للمشرفين فقط.</p>
+            <p className="font-bold text-destructive">{query.error instanceof Error ? query.error.message : "تعذر تحميل الطلبات"}</p>
             <p className="mt-2 text-sm text-muted-foreground">
               إذا كان حسابك مشرفًا، اطلب من مالك المشروع إضافة الصلاحية لحسابك.
             </p>
