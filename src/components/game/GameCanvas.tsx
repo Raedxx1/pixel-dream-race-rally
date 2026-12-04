@@ -155,7 +155,7 @@ export function GameCanvas() {
           ref={canvasRef}
           width={VIEW_W}
           height={VIEW_H}
-          className="block aspect-video w-full rounded-lg border-4 border-border bg-black [image-rendering:pixelated]"
+          className="block aspect-video w-full rounded-xl border-4 border-primary/40 bg-black shadow-[0_0_60px_-10px_var(--primary)] [image-rendering:pixelated]"
           aria-label="ساحة اللعب"
         />
         {result && (
