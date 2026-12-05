@@ -225,33 +225,41 @@ function spawnEnemies(level: Level): Enemy[] {
     candidates.push({ run, centerTx: middle.tx, floorY, canFly, score: run.length + (canFly ? 2 : 0) });
   }
 
-  // Prefer long, clear platforms and leave enough room between encounters.
-  const selected: typeof candidates = [];
-  for (const candidate of candidates) {
-    const previous = selected[selected.length - 1];
-    if (!previous || candidate.centerTx - previous.centerTx >= 10) {
-      selected.push(candidate);
-    } else if (candidate.score > previous.score) {
-      selected[selected.length - 1] = candidate;
-    }
+  // Keep authored encounters from each level, while validating their platform,
+  // headroom, and distance from the start, checkpoints, and goal above.
+  const selected: { candidate: (typeof candidates)[number]; kind: "brute" | "flyer" }[] = [];
+  const available = new Set(candidates);
+  for (const marker of level.enemies) {
+    const kind = marker.kind === "brute" ? "brute" : "flyer";
+    const markerFloor = marker.kind === "flyer" ? marker.ty + 4 : marker.ty + 1;
+    const candidate = candidates
+      .filter((entry) => available.has(entry))
+      .filter((entry) => kind === "brute" || entry.canFly)
+      .filter((entry) => Math.abs(entry.run[0]!.ty - markerFloor) <= 2)
+      .sort((a, b) =>
+        Math.abs(a.centerTx - marker.tx) - Math.abs(b.centerTx - marker.tx) || b.score - a.score,
+      )[0];
+    if (!candidate || Math.abs(candidate.centerTx - marker.tx) > 6) continue;
+    if (selected.some(({ candidate: prior }) => Math.abs(prior.centerTx - candidate.centerTx) < 8)) continue;
+    available.delete(candidate);
+    selected.push({ candidate, kind });
   }
+  selected.sort((a, b) => a.candidate.centerTx - b.candidate.centerTx);
 
   const enemies: Enemy[] = [];
-  let nextKind: "brute" | "flyer" = "brute";
-  for (const candidate of selected) {
+  for (const { candidate, kind } of selected) {
     const { run, centerTx, floorY, canFly } = candidate;
     const first = run[0];
     const last = run[run.length - 1];
     if (!first || !last) continue;
 
-    if (nextKind === "flyer" && canFly) {
+    if (kind === "flyer" && canFly) {
       const fx = (centerTx * TILE + TILE / 2) * SUB;
       const baseY = (floorY - 76) * SUB;
       enemies.push({
         kind: "flyer", state: "hover", x: fx - 12 * SUB, y: baseY, w: 24, h: 20,
         minX: fx - 24 * SUB, maxX: fx, baseY, facing: -1, timer: enemies.length * 17, cooldown: 80,
       });
-      nextKind = "brute";
       continue;
     }
 
@@ -261,7 +269,6 @@ function spawnEnemies(level: Level): Enemy[] {
       kind: "brute", state: "patrol", x: (centerTx * TILE + TILE / 2 - 12) * SUB, y: (floorY - 26) * SUB,
       w: 24, h: 26, minX, maxX: Math.max(minX, maxX), baseY: floorY * SUB, facing: -1, timer: 0, cooldown: 0,
     });
-    if (nextKind === "brute") nextKind = "flyer";
   }
   return enemies;
 }
