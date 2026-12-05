@@ -182,6 +182,93 @@
   animation: game-aim-spin 2.4s linear infinite;
 }
 
+.touch-controls {
+  pointer-events: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.touch-joystick {
+  width: clamp(6.5rem, 25vw, 8.25rem);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid oklch(0.92 0.025 285 / 48%);
+  border-radius: 9999px;
+  background: radial-gradient(circle, oklch(0.54 0.13 285 / 15%) 0%, oklch(0.2 0.035 285 / 27%) 72%);
+  box-shadow: inset 0 0 20px oklch(0.9 0.06 285 / 9%), 0 5px 20px oklch(0.08 0.025 285 / 22%);
+  backdrop-filter: blur(3px);
+}
+
+.touch-joystick__axis {
+  position: absolute;
+  display: block;
+  border-radius: 9999px;
+  background: oklch(0.92 0.025 285 / 26%);
+  pointer-events: none;
+}
+
+.touch-joystick__axis--horizontal {
+  width: 58%;
+  height: 1px;
+}
+
+.touch-joystick__axis--vertical {
+  width: 1px;
+  height: 58%;
+}
+
+.touch-joystick__knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40%;
+  aspect-ratio: 1;
+  border: 1px solid oklch(0.95 0.035 285 / 74%);
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, oklch(0.72 0.14 285 / 43%), oklch(0.42 0.11 285 / 35%));
+  box-shadow: 0 2px 12px oklch(0.1 0.03 285 / 34%), inset 0 1px 5px oklch(0.98 0.02 285 / 25%);
+  transform: translate(-50%, -50%);
+  transition: left 35ms linear, top 35ms linear;
+  pointer-events: none;
+}
+
+.touch-control-actions > button {
+  pointer-events: auto !important;
+}
+
+.touch-control-button {
+  border: 1px solid oklch(0.94 0.025 285 / 48%) !important;
+  border-radius: 9999px !important;
+  background: oklch(0.13 0.025 285 / 25%) !important;
+  color: oklch(0.98 0.015 285) !important;
+  box-shadow: 0 3px 12px oklch(0.08 0.02 285 / 28%), inset 0 1px 5px oklch(0.95 0.025 285 / 13%);
+  backdrop-filter: blur(3px);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms ease, background-color 90ms ease, border-color 90ms ease;
+}
+
+.touch-control-button:active {
+  transform: scale(0.92);
+  border-color: oklch(0.94 0.06 285 / 78%) !important;
+  background: oklch(0.62 0.15 285 / 38%) !important;
+}
+
+.touch-control-button--jump {
+  border-color: oklch(0.87 0.14 165 / 55%) !important;
+  background: oklch(0.34 0.08 165 / 30%) !important;
+  font-size: 1.75rem !important;
+}
+
+.touch-control-button--attack {
+  border-color: oklch(0.85 0.16 35 / 54%) !important;
+  background: oklch(0.34 0.1 35 / 29%) !important;
+}
+
+.touch-control-button--dash {
+  border-color: oklch(0.85 0.14 285 / 48%) !important;
+}
+
 @keyframes game-aim-pulse {
   0%,
   100% {

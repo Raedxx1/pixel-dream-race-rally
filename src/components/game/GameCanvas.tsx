@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
@@ -194,6 +194,9 @@ export function GameCanvas() {
   const areaRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef(0);
   const touchRef = useRef(0);
+  const joystickRef = useRef<HTMLDivElement>(null);
+  const joystickKnobRef = useRef<HTMLDivElement>(null);
+  const joystickPointerRef = useRef<number | null>(null);
   const aimPointerRef = useRef({ x: 0, y: 0, active: false });
   const aimCursorRef = useRef<HTMLDivElement>(null);
   const mouseButtonsRef = useRef(0);
@@ -746,12 +749,13 @@ export function GameCanvas() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const touchBtn = (bit: number, label: string, cls = "") => (
+  const touchBtn = (bit: number, glyph: string, ariaLabel: string, cls = "") => (
     <Button
       type="button"
-      aria-label={label}
-      className={`flex h-14 w-full min-w-0 touch-none select-none items-center justify-center rounded-lg border-2 border-primary/60 bg-card/70 px-0 text-sm font-bold text-foreground active:bg-primary active:text-primary-foreground ${cls}`}
+      aria-label={ariaLabel}
+      className={`touch-control-button flex size-full min-w-0 touch-none select-none items-center justify-center p-0 text-xl font-black text-white ${cls}`}
       onPointerDown={(e) => {
+        e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
         touchRef.current |= bit;
       }}
@@ -759,9 +763,43 @@ export function GameCanvas() {
       onPointerCancel={() => (touchRef.current &= ~bit)}
       onLostPointerCapture={() => (touchRef.current &= ~bit)}
     >
-      {label}
+      {glyph}
     </Button>
   );
+
+  const updateJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const radius = Math.max(1, Math.min(rect.width, rect.height) / 2 - 18);
+    const dx = (e.clientX - (rect.left + rect.width / 2)) / radius;
+    const dy = (e.clientY - (rect.top + rect.height / 2)) / radius;
+    const distance = Math.hypot(dx, dy);
+    const x = distance > 1 ? dx / distance : dx;
+    const y = distance > 1 ? dy / distance : dy;
+    let directions = 0;
+    if (distance > 0.22) {
+      if (x < -0.3) directions |= IN_LEFT;
+      if (x > 0.3) directions |= IN_RIGHT;
+      if (y < -0.3) directions |= IN_UP;
+      if (y > 0.3) directions |= IN_DOWN;
+    }
+    const directionMask = IN_LEFT | IN_RIGHT | IN_UP | IN_DOWN;
+    touchRef.current = (touchRef.current & ~directionMask) | directions;
+    if (joystickKnobRef.current) {
+      joystickKnobRef.current.style.left = `${50 + x * 29}%`;
+      joystickKnobRef.current.style.top = `${50 + y * 29}%`;
+    }
+  };
+
+  const releaseJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joystickPointerRef.current !== e.pointerId) return;
+    joystickPointerRef.current = null;
+    touchRef.current &= ~(IN_LEFT | IN_RIGHT | IN_UP | IN_DOWN);
+    if (joystickKnobRef.current) {
+      joystickKnobRef.current.style.left = "50%";
+      joystickKnobRef.current.style.top = "50%";
+    }
+  };
 
   const bigBtn =
     "rounded-xl bg-primary px-8 py-3 text-2xl font-black text-primary-foreground hover:brightness-110";
@@ -1405,20 +1443,40 @@ export function GameCanvas() {
           )}
         </div>
       </div>
-      {/* Touch controls: left cluster = movement, right cluster = actions (screen order in LTR). */}
-      {playing && !cinematic && <div dir="ltr" className="absolute inset-x-0 bottom-0 z-50 hidden w-full grid-cols-[4fr_3fr] items-end gap-2 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:grid [@media(pointer:coarse)]:grid">
-        <div className="grid min-w-0 grid-cols-4 gap-1">
-          {touchBtn(IN_LEFT, "←")}
-          {touchBtn(IN_DOWN, "↓")}
-          {touchBtn(IN_UP, "↑")}
-          {touchBtn(IN_RIGHT, "→")}
+      {playing && !cinematic && (
+        <div dir="ltr" className="touch-controls absolute inset-0 z-50 hidden [@media(pointer:coarse)]:block">
+          <div
+            ref={joystickRef}
+            role="group"
+            aria-label="Movement joystick"
+            className="touch-joystick pointer-events-auto absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 grid touch-none place-items-center sm:left-5"
+            onPointerDown={(e) => {
+              if (joystickPointerRef.current !== null) return;
+              e.preventDefault();
+              joystickPointerRef.current = e.pointerId;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              updateJoystick(e);
+            }}
+            onPointerMove={(e) => {
+              if (joystickPointerRef.current === e.pointerId) updateJoystick(e);
+            }}
+            onPointerUp={releaseJoystick}
+            onPointerCancel={releaseJoystick}
+            onLostPointerCapture={releaseJoystick}
+          >
+            <span className="touch-joystick__axis touch-joystick__axis--horizontal" />
+            <span className="touch-joystick__axis touch-joystick__axis--vertical" />
+            <div ref={joystickKnobRef} className="touch-joystick__knob" />
+          </div>
+
+          <div className="touch-control-actions pointer-events-none absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 grid size-[clamp(7.5rem,30vw,10rem)] grid-cols-2 grid-rows-2 gap-2 sm:right-5">
+            {touchBtn(IN_ATTACK, "✦", "Attack", "touch-control-button--attack")}
+            <span />
+            {touchBtn(IN_DASH, "⚡", "Dash", "touch-control-button--dash")}
+            {touchBtn(IN_JUMP, "↑", "Jump", "touch-control-button--jump")}
+          </div>
         </div>
-        <div className="grid min-w-0 grid-cols-3 gap-1">
-          {touchBtn(IN_DASH, "⚡")}
-          {touchBtn(IN_ATTACK, "ضرب")}
-          {touchBtn(IN_JUMP, "قفز")}
-        </div>
-      </div>}
+      )}
     </div>
   );
 }
