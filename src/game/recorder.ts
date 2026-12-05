@@ -2,7 +2,7 @@ import { IN_MASK } from "./input";
 import type { Level } from "./level";
 import { createSim, hashState, step, type SimState } from "./sim";
 
-/** Records one input byte per fixed step; run-length encoded for upload later. */
+/** Records one input mask per fixed step; run-length encoded for upload later. */
 export class InputRecorder {
   frames: number[] = [];
   push(input: number) {

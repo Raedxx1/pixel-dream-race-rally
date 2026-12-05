@@ -3,11 +3,11 @@
 // Skins never touch the deterministic sim (hitbox and physics are identical for every skin).
 
 export type SkinId = "dream" | "batoot" | "dreambot" | "shawarma" | "mohammed" | "mizix";
-export type PoseState = "idle" | "run" | "air" | "dash";
+export type PoseState = "idle" | "run" | "air" | "dash" | "attack";
 
 export interface Pose {
   st: PoseState;
-  /** animation phase: idle 0-3, run 0-3, air 0 (rising) / 1 (falling), dash 0 */
+  /** animation phase: idle/run/attack 0-3, air 0 (rising) / 1 (falling), dash 0 */
   ph: number;
 }
 
@@ -522,6 +522,8 @@ export function poseKey(id: SkinId, pose: Pose): string {
 /** Animation phase for a pose given the renderer's frame counter. */
 export function phaseFor(st: PoseState, t: number, vy = 0): number {
   switch (st) {
+    case "attack":
+      return Math.floor(t / 3) % 4;
     case "idle":
       return Math.floor(t / 14) % 4;
     case "run":

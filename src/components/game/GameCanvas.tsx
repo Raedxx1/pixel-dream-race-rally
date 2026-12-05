@@ -2,7 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 
-import { IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
+import {
+  CONTROL_ACTIONS,
+  defaultControlSettings,
+  loadControlSettings,
+  saveControlSettings,
+  type ControlAction,
+  type ControlSettings,
+} from "@/game/controls";
+import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
 import { TEST_ROOM, WORLDS, type Level } from "@/game/level";
 import { audio, loadAudioSettings, DEFAULT_AUDIO, type AudioSettings } from "@/game/audio";
 import { InputRecorder, verifyReplay } from "@/game/recorder";
@@ -13,14 +21,19 @@ import {
   formatTime,
   hashState,
   step,
+  EV_ATTACK,
   EV_BOMB,
   EV_CHECKPOINT,
   EV_DASH,
   EV_DIE,
   EV_FINISH,
   EV_JUMP,
+  EV_KILL,
   EV_SPRING,
   EV_WALLJUMP,
+  PW,
+  PH,
+  SUB,
   type SimState,
 } from "@/game/sim";
 import { AR } from "@/game/strings.ar";
@@ -31,21 +44,107 @@ import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
 import { beginSpeedrun, cancelSpeedrun, submitSpeedrun } from "@/lib/runs.functions";
 
-const KEYMAP: Record<string, number> = {
-  ArrowLeft: IN_LEFT,
-  KeyA: IN_LEFT,
-  ArrowRight: IN_RIGHT,
-  KeyD: IN_RIGHT,
-  ArrowUp: IN_UP,
-  KeyW: IN_UP,
-  ArrowDown: IN_DOWN,
-  KeyS: IN_DOWN,
-  Space: IN_JUMP,
-  ShiftLeft: IN_DASH,
-  ShiftRight: IN_DASH,
-  KeyX: IN_DASH,
-  KeyZ: IN_JUMP,
+const ACTION_INPUT: Record<ControlAction, number> = {
+  left: IN_LEFT,
+  right: IN_RIGHT,
+  up: IN_UP,
+  down: IN_DOWN,
+  jump: IN_JUMP,
+  dash: IN_DASH,
+  attack: IN_ATTACK,
 };
+
+const ACTION_LABEL: Record<ControlAction, string> = {
+  left: "يسار",
+  right: "يمين",
+  up: "فوق",
+  down: "تحت",
+  jump: "قفز",
+  dash: "اندفاع",
+  attack: "ضرب",
+};
+
+function keysForAction(settings: ControlSettings, action: ControlAction): string[] {
+  const value = settings.keys[action] as unknown;
+  if (Array.isArray(value)) return value.filter((code): code is string => typeof code === "string");
+  return typeof value === "string" ? [value] : [];
+}
+
+function keyboardInput(code: string, settings: ControlSettings) {
+  let input = 0;
+  for (const action of CONTROL_ACTIONS) if (keysForAction(settings, action).includes(code)) input |= ACTION_INPUT[action];
+  return input;
+}
+
+function readMouseInput(settings: ControlSettings, buttons: number) {
+  let input = 0;
+  for (const action of CONTROL_ACTIONS) {
+    const button = settings.mouse[action];
+    if (button !== null && (buttons & (1 << button)) !== 0) input |= ACTION_INPUT[action];
+  }
+  return input;
+}
+
+function readGamepadInput(settings: ControlSettings): number {
+  if (typeof navigator.getGamepads !== "function") return 0;
+  let input = 0;
+  for (const pad of navigator.getGamepads()) {
+    if (!pad?.connected) continue;
+    const x = pad.axes[0] ?? 0;
+    const y = pad.axes[1] ?? 0;
+    if (x < -0.35) input |= IN_LEFT;
+    if (x > 0.35) input |= IN_RIGHT;
+    if (y < -0.45) input |= IN_UP;
+    if (y > 0.45) input |= IN_DOWN;
+    for (const action of CONTROL_ACTIONS) {
+      if (pad.buttons[settings.gamepad[action]]?.pressed) input |= ACTION_INPUT[action];
+    }
+  }
+  return input;
+}
+
+function displayKey(code: string) {
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  return ({ ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Space: "Space", ShiftLeft: "Left Shift", ShiftRight: "Right Shift" } as Record<string, string>)[code] ?? code;
+}
+
+function firstGamepad(): Gamepad | null {
+  if (typeof navigator.getGamepads !== "function") return null;
+  return Array.from(navigator.getGamepads()).find((pad): pad is Gamepad => !!pad?.connected) ?? null;
+}
+
+function readMouseAimInput(canvas: HTMLCanvasElement, s: SimState, renderer: Renderer, pointer: { x: number; y: number; active: boolean }) {
+  if (!pointer.active) return 0;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return 0;
+  const mouseX = ((pointer.x - rect.left) / rect.width) * VIEW_W;
+  const mouseY = ((pointer.y - rect.top) / rect.height) * VIEW_H;
+  const playerX = s.player.x / SUB + PW / 2 - renderer.camX;
+  const playerY = s.player.y / SUB + PH / 2 - renderer.camY;
+  const angle = Math.atan2(mouseY - playerY, mouseX - playerX);
+  const octant = ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
+  const aim = [
+    IN_AIM_RIGHT,
+    IN_AIM_RIGHT | IN_AIM_DOWN,
+    IN_AIM_DOWN,
+    IN_AIM_LEFT | IN_AIM_DOWN,
+    IN_AIM_LEFT,
+    IN_AIM_LEFT | IN_AIM_UP,
+    IN_AIM_UP,
+    IN_AIM_RIGHT | IN_AIM_UP,
+  ];
+  return aim[octant] ?? IN_AIM_RIGHT;
+}
+
+function positionAimCursor(cursor: HTMLDivElement | null, canvas: HTMLCanvasElement, clientX: number, clientY: number) {
+  if (!cursor) return;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  cursor.style.left = `${((clientX - rect.left) / rect.width) * 100}%`;
+  cursor.style.top = `${((clientY - rect.top) / rect.height) * 100}%`;
+  cursor.style.opacity = "1";
+}
 
 const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...WORLDS];
 
@@ -72,6 +171,8 @@ type Screen =
 interface Hud {
   frames: number;
   deaths: number;
+  kills: number;
+  boost: number;
 }
 
 type SubmissionState = "idle" | "starting" | "recording" | "uploading" | "pending" | "error";
@@ -84,12 +185,17 @@ interface PendingUpload {
 }
 
 const BEST_KEY = "xdm-best-run";
+const WELCOME_KEY = "xdm-welcome-seen-v1";
 
 export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef(0);
   const touchRef = useRef(0);
+  const aimPointerRef = useRef({ x: 0, y: 0, active: false });
+  const aimCursorRef = useRef<HTMLDivElement>(null);
+  const mouseButtonsRef = useRef(0);
+  const gamepadUiRef = useRef({ confirm: false, back: false, left: false, right: false, up: false, down: false });
   const levelRef = useRef<Level>(WORLDS[0] ?? TEST_ROOM);
   const simRef = useRef<SimState>(createSim(levelRef.current));
   const recRef = useRef(new InputRecorder());
@@ -102,8 +208,15 @@ export function GameCanvas() {
   const [levelIdx, setLevelIdx] = useState(0);
   const [splits, setSplits] = useState<Split[]>([]);
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
-  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0 });
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const welcomeOpenRef = useRef(false);
+  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0 });
   const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
+  const [controls, setControls] = useState<ControlSettings>(() => defaultControlSettings());
+  const controlsRef = useRef(controls);
+  const [aimCursorVisible, setAimCursorVisible] = useState(false);
+  const [bindingKey, setBindingKey] = useState<ControlAction | null>(null);
+  const bindingKeyRef = useRef<ControlAction | null>(null);
   const [best, setBest] = useState<number | null>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [submission, setSubmission] = useState<SubmissionState>("idle");
@@ -122,6 +235,18 @@ export function GameCanvas() {
     const s = loadAudioSettings();
     setSound(s);
     audio.setSettings(s);
+    const savedControls = loadControlSettings();
+    controlsRef.current = savedControls;
+    setControls(savedControls);
+    try {
+      if (localStorage.getItem(WELCOME_KEY) !== "seen") {
+        welcomeOpenRef.current = true;
+        setWelcomeOpen(true);
+      }
+    } catch {
+      welcomeOpenRef.current = true;
+      setWelcomeOpen(true);
+    }
     const b = Number(localStorage.getItem(BEST_KEY));
     if (b > 0) setBest(b);
     try {
@@ -153,6 +278,33 @@ export function GameCanvas() {
     audio.setSettings(next);
   };
 
+  const dismissWelcome = () => {
+    welcomeOpenRef.current = false;
+    setWelcomeOpen(false);
+    try {
+      localStorage.setItem(WELCOME_KEY, "seen");
+    } catch {
+      // The welcome can still be dismissed for this session.
+    }
+  };
+
+  const updateControls = (update: (current: ControlSettings) => ControlSettings) => {
+    const next = update(controlsRef.current);
+    controlsRef.current = next;
+    setControls(next);
+    saveControlSettings(next);
+  };
+
+  const startKeyBinding = (action: ControlAction) => {
+    bindingKeyRef.current = action;
+    setBindingKey(action);
+  };
+
+  const cancelKeyBinding = () => {
+    bindingKeyRef.current = null;
+    setBindingKey(null);
+  };
+
   const chooseSkin = (id: SkinId) => {
     skinRef.current = id;
     setSkinId(id);
@@ -176,7 +328,7 @@ export function GameCanvas() {
     rendererRef.current = new Renderer(skinRef.current);
     keysRef.current = 0;
     runningRef.current = true;
-    setHud({ frames: 0, deaths: 0 });
+    setHud({ frames: 0, deaths: 0, kills: 0, boost: 0 });
     setScreen({ kind: "play" });
     audio.playMusic(lv.theme);
   }, []);
@@ -362,13 +514,29 @@ export function GameCanvas() {
   actionsRef.current = { restart, toMenu, nextLevel, startSpeedrun };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      const rebinding = bindingKeyRef.current;
+      if (rebinding) {
+        e.preventDefault();
+        if (e.code === "Escape") {
+          cancelKeyBinding();
+          return;
+        }
+        updateControls((current) => ({ ...current, keys: { ...current.keys, [rebinding]: [e.code] } }));
+        cancelKeyBinding();
+        return;
+      }
       const sc = screenRef.current.kind;
       if (e.code === "Escape") {
+        if (welcomeOpenRef.current) {
+          dismissWelcome();
+          return;
+        }
         actionsRef.current.toMenu();
         return;
       }
       if (
         e.code === "KeyR" &&
+        keyboardInput(e.code, controlsRef.current) === 0 &&
         sc !== "menu" &&
         sc !== "select" &&
         sc !== "top" &&
@@ -380,22 +548,28 @@ export function GameCanvas() {
         return;
       }
       if (e.code === "Enter") {
-        if (sc === "levelDone") actionsRef.current.nextLevel();
-        else if (sc === "runDone") void actionsRef.current.startSpeedrun();
-        return;
+        if (sc === "levelDone") {
+          actionsRef.current.nextLevel();
+          return;
+        }
+        if (sc === "runDone") {
+          void actionsRef.current.startSpeedrun();
+          return;
+        }
       }
-      const bit = KEYMAP[e.code];
-      if (bit !== undefined) {
+      const bit = keyboardInput(e.code, controlsRef.current);
+      if (bit !== 0) {
         keysRef.current |= bit;
         if (sc === "play") e.preventDefault();
       }
     };
     const up = (e: KeyboardEvent) => {
-      const bit = KEYMAP[e.code];
-      if (bit !== undefined) keysRef.current &= ~bit;
+      const bit = keyboardInput(e.code, controlsRef.current);
+      keysRef.current &= ~bit;
     };
     const blur = () => {
       keysRef.current = 0;
+      mouseButtonsRef.current = 0;
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -423,17 +597,54 @@ export function GameCanvas() {
       last = now;
       const lv = levelRef.current;
       const s = simRef.current;
+      const pad = firstGamepad();
+      const uiPad = gamepadUiRef.current;
+      const padMap = controlsRef.current.gamepad;
+      const padConfirm = !!pad?.buttons[padMap.jump]?.pressed || !!pad?.buttons[9]?.pressed;
+      const padBack = !!pad?.buttons[padMap.dash]?.pressed || !!pad?.buttons[8]?.pressed;
+      const padLeft = (pad?.axes[0] ?? 0) < -0.55 || !!pad?.buttons[padMap.left]?.pressed;
+      const padRight = (pad?.axes[0] ?? 0) > 0.55 || !!pad?.buttons[padMap.right]?.pressed;
+      const padUp = (pad?.axes[1] ?? 0) < -0.55 || !!pad?.buttons[padMap.up]?.pressed;
+      const padDown = (pad?.axes[1] ?? 0) > 0.55 || !!pad?.buttons[padMap.down]?.pressed;
+      if (!runningRef.current && pad) {
+        if (padConfirm && !uiPad.confirm) {
+          const buttons = Array.from(areaRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+          const focused = buttons.find((button) => button === document.activeElement);
+          (focused ?? buttons[0])?.click();
+        }
+        if (padBack && !uiPad.back && screenRef.current.kind !== "menu") actionsRef.current.toMenu();
+        const navDirection =
+          !uiPad.right && padRight || !uiPad.down && padDown ? 1 :
+          !uiPad.left && padLeft || !uiPad.up && padUp ? -1 : 0;
+        if (navDirection !== 0) {
+          const buttons = Array.from(areaRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+          if (buttons.length) {
+            const index = buttons.findIndex((button) => button === document.activeElement);
+            buttons[(index + navDirection + buttons.length) % buttons.length]?.focus();
+          }
+        }
+      }
+      Object.assign(uiPad, { confirm: padConfirm, back: padBack, left: padLeft, right: padRight, up: padUp, down: padDown });
       if (runningRef.current) {
         acc += dt;
         const { steps, rest } = consumeSteps(acc);
         acc = rest;
         for (let i = 0; i < steps; i++) {
           if (s.finished) break;
-          const input = keysRef.current | touchRef.current;
+          const gamepadInput = readGamepadInput(controlsRef.current);
+          const mouseInput = readMouseInput(controlsRef.current, mouseButtonsRef.current);
+          let input = keysRef.current | touchRef.current | gamepadInput | mouseInput;
+          // A controller's own direction wins; use mouse aim only for keyboard/mouse attacks.
+          const keyboardMouseAttack = ((keysRef.current | mouseInput) & IN_ATTACK) !== 0;
+          if (controlsRef.current.mouseAim && gamepadInput === 0 && keyboardMouseAttack) {
+            input |= readMouseAimInput(canvas, s, rendererRef.current, aimPointerRef.current);
+          }
           recRef.current.push(input);
           step(lv, s, input);
           rendererRef.current.onEvents(s, reduced);
           const ev = s.events;
+          if (ev & EV_ATTACK) audio.sfx("punch");
+          if (ev & EV_KILL) audio.sfx("kill");
           if (ev & EV_BOMB) audio.sfx("boom");
           else if (ev & (EV_JUMP | EV_WALLJUMP)) audio.sfx("jump");
           if (ev & EV_DASH) audio.sfx("dash");
@@ -450,7 +661,7 @@ export function GameCanvas() {
             });
           }
         }
-        if (++hudTick % 6 === 0) setHud({ frames: s.frame, deaths: s.deaths });
+        if (++hudTick % 6 === 0) setHud({ frames: s.frame, deaths: s.deaths, kills: s.kills, boost: s.boost });
       } else acc = 0;
       rendererRef.current.draw(ctx, lv, s);
       raf = requestAnimationFrame(loop);
@@ -526,9 +737,58 @@ export function GameCanvas() {
             ref={canvasRef}
             width={VIEW_W}
             height={VIEW_H}
-            className="absolute inset-0 block h-full w-full bg-black [image-rendering:pixelated]"
+            className={`absolute inset-0 block h-full w-full bg-black [image-rendering:pixelated] ${screen.kind === "play" && controls.showAimCursor && aimCursorVisible ? "cursor-none" : ""}`}
+            onPointerMove={(e) => {
+              if (e.pointerType !== "mouse") return;
+              aimPointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+              positionAimCursor(aimCursorRef.current, e.currentTarget, e.clientX, e.clientY);
+              setAimCursorVisible(true);
+            }}
+            onPointerDown={(e) => {
+              if (e.pointerType !== "mouse") return;
+              aimPointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+              positionAimCursor(aimCursorRef.current, e.currentTarget, e.clientX, e.clientY);
+              setAimCursorVisible(true);
+              const bound = CONTROL_ACTIONS.some((action) => controlsRef.current.mouse[action] === e.button);
+              if (bound && e.button >= 0 && e.button <= 2) {
+                e.preventDefault();
+                mouseButtonsRef.current |= 1 << e.button;
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (e.pointerType === "mouse" && e.button >= 0 && e.button <= 2) mouseButtonsRef.current &= ~(1 << e.button);
+            }}
+            onPointerCancel={() => { mouseButtonsRef.current = 0; }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === "mouse") {
+                aimPointerRef.current.active = false;
+                setAimCursorVisible(false);
+                if (aimCursorRef.current) aimCursorRef.current.style.opacity = "0";
+              }
+            }}
+            onContextMenu={(e) => {
+              if (CONTROL_ACTIONS.some((action) => controlsRef.current.mouse[action] === 2)) e.preventDefault();
+            }}
             aria-label="ساحة اللعب"
           />
+
+          {screen.kind === "play" && controls.showAimCursor && (
+            <div
+              ref={aimCursorRef}
+              className="game-aim-cursor"
+              style={{ left: 0, top: 0, opacity: aimCursorVisible ? 1 : 0 }}
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 40 40" className="game-aim-cursor__pulse">
+                <circle cx="20" cy="20" r="10" fill="none" stroke="#d8a0ff" strokeWidth="1.5" />
+                <circle className="game-aim-cursor__orbit" cx="20" cy="20" r="16" fill="none" stroke="#a855f7" strokeWidth="1.5" strokeDasharray="5 4" />
+                <path d="M20 1v7M20 32v7M1 20h7M32 20h7" stroke="#f0d5ff" strokeWidth="2" strokeLinecap="round" />
+                <path d="M8 8l5 5M27 27l5 5M32 8l-5 5M13 27l-5 5" stroke="#c084fc" strokeWidth="1.5" strokeLinecap="round" />
+                <circle cx="20" cy="20" r="2.5" fill="#ffffff" stroke="#a855f7" strokeWidth="1.5" />
+              </svg>
+            </div>
+          )}
 
           {screen.kind === "menu" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/70 p-3 text-center backdrop-blur-sm md:gap-4">
@@ -670,6 +930,88 @@ export function GameCanvas() {
                   </label>
                 ))}
               </div>
+              <section className="w-full max-w-2xl rounded-xl border-2 border-primary/40 bg-card/90 p-2 text-start md:p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-black text-primary">أزرار التحكم</h2>
+                    <p className="text-[10px] font-bold text-muted-foreground md:text-xs">اضغط على خانة الكيبورد ثم اضغط الزر الجديد.</p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold md:text-sm">
+                    <input
+                      type="checkbox"
+                      checked={controls.mouseAim}
+                      onChange={(e) => updateControls((current) => ({ ...current, mouseAim: e.target.checked }))}
+                      className="size-4 accent-primary"
+                    />
+                    تصويب الماوس
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-bold md:text-sm">
+                    <input
+                      type="checkbox"
+                      checked={controls.showAimCursor}
+                      onChange={(e) => updateControls((current) => ({ ...current, showAimCursor: e.target.checked }))}
+                      className="size-4 accent-primary"
+                    />
+                    مؤشر التصويب البنفسجي
+                  </label>
+                </div>
+                <p className="mb-2 text-[10px] font-bold text-muted-foreground md:text-xs">
+                  عند إطفائه، صوب بالاتجاهات أو بعصا التحكم. الماوس لا يغير تصويب اليد.
+                </p>
+                <div className="max-h-[42vh] space-y-1 overflow-y-auto pr-1">
+                  <div className="grid grid-cols-[minmax(3.5rem,.7fr)_repeat(3,minmax(4rem,1fr))] gap-1 text-center text-[10px] font-black text-muted-foreground md:text-xs">
+                    <span>الفعل</span><span>كيبورد</span><span>ماوس</span><span>يد التحكم</span>
+                  </div>
+                  {CONTROL_ACTIONS.map((action) => (
+                    <div key={action} className="grid grid-cols-[minmax(3.5rem,.7fr)_repeat(3,minmax(4rem,1fr))] items-center gap-1">
+                      <span className="text-xs font-bold md:text-sm">{ACTION_LABEL[action]}</span>
+                      <button
+                        type="button"
+                        onClick={() => startKeyBinding(action)}
+                        className={`truncate rounded-md border px-1 py-1 text-[10px] font-bold md:text-xs ${bindingKey === action ? "border-accent bg-accent/20 text-accent" : "border-primary/40 bg-background/70"}`}
+                      >
+                        {bindingKey === action ? "اضغط زرًا…" : keysForAction(controls, action).map(displayKey).join(" / ")}
+                      </button>
+                      <select
+                        value={controls.mouse[action] ?? -1}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          updateControls((current) => ({ ...current, mouse: { ...current.mouse, [action]: value < 0 ? null : value } }));
+                        }}
+                        aria-label={`زر الماوس: ${ACTION_LABEL[action]}`}
+                        className="min-w-0 rounded-md border border-primary/40 bg-background/70 px-1 py-1 text-[10px] font-bold md:text-xs"
+                      >
+                        <option value={-1}>بدون</option>
+                        <option value={0}>يسار</option>
+                        <option value={1}>وسط</option>
+                        <option value={2}>يمين</option>
+                      </select>
+                      <select
+                        value={controls.gamepad[action]}
+                        onChange={(e) => updateControls((current) => ({ ...current, gamepad: { ...current.gamepad, [action]: Number(e.target.value) } }))}
+                        aria-label={`زر اليد: ${ACTION_LABEL[action]}`}
+                        className="min-w-0 rounded-md border border-primary/40 bg-background/70 px-1 py-1 text-[10px] font-bold md:text-xs"
+                      >
+                        {Array.from({ length: 32 }, (_, button) => (
+                          <option key={button} value={button}>{`زر ${button + 1}${button === 0 ? " (A)" : button === 1 ? " (B)" : button === 2 ? " (X)" : button === 3 ? " (Y)" : ""}`}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelKeyBinding();
+                      updateControls(() => defaultControlSettings());
+                    }}
+                    className="rounded-md border border-primary/40 px-2 py-1 text-xs font-bold hover:bg-card"
+                  >
+                    استعادة الأزرار الافتراضية
+                  </button>
+                </div>
+              </section>
               <button type="button" onClick={toMenu} className={ghostBtn}>
                 {AR.back}
               </button>
@@ -875,6 +1217,11 @@ export function GameCanvas() {
                 <span className="text-muted-foreground">{AR.deaths}</span>{" "}
                 <span className="tabular-nums text-primary">{totalDeaths}</span>
               </div>
+              <div className="pointer-events-none absolute left-2 top-10 rounded-lg bg-background/80 px-2 py-0.5 text-xs font-black shadow-lg md:left-3 md:top-14 md:px-3 md:py-1 md:text-sm">
+                <span className="text-muted-foreground">قتلى</span>{" "}
+                <span className="tabular-nums text-primary">{hud.kills}</span>{" "}
+                <span className="ml-1 text-emerald-300">+{hud.boost * 4}%</span>
+              </div>
               <div
                 className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center md:bottom-3"
                 data-testid="hud-level"
@@ -885,6 +1232,96 @@ export function GameCanvas() {
                 </span>
               </div>
             </>
+          )}
+
+          {screen.kind === "menu" && welcomeOpen && (
+            <div className="absolute inset-0 z-[80] flex items-center justify-center overflow-y-auto rounded-xl bg-[#080414]/85 p-2 backdrop-blur-md sm:p-4">
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="welcome-title"
+                dir="rtl"
+                className="relative grid max-h-full w-full max-w-3xl grid-cols-1 items-center gap-3 overflow-y-auto rounded-3xl border border-violet-300/40 bg-gradient-to-br from-[#251044] via-[#11112b] to-[#090916] p-4 text-center shadow-[0_0_50px_-12px_rgba(168,85,247,0.8)] sm:p-6 md:grid-cols-[1.1fr_.9fr] md:gap-6 md:text-right"
+              >
+                <button
+                  type="button"
+                  onClick={dismissWelcome}
+                  aria-label="إغلاق نافذة الترحيب"
+                  className="absolute left-3 top-3 z-10 grid size-8 place-items-center rounded-full border border-white/15 bg-black/30 text-xl font-black text-white/80 hover:bg-white/15 hover:text-white"
+                >
+                  ×
+                </button>
+                <div className="space-y-2 pt-5 md:pt-0">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-fuchsia-300/30 bg-fuchsia-400/10 px-3 py-1 text-[10px] font-black tracking-widest text-fuchsia-200 sm:text-xs">
+                    <span className="size-1.5 animate-pulse rounded-full bg-fuchsia-300" />
+                    لعبة من عالم إكس دريم
+                  </span>
+                  <h2 id="welcome-title" className="text-2xl font-black leading-tight text-white sm:text-3xl md:text-4xl">
+                    مستعد تدخل السباق؟
+                  </h2>
+                  <p className="mx-auto max-w-xl text-xs font-semibold leading-6 text-violet-100/80 sm:text-sm md:mx-0 md:text-base">
+                    لعبة منصّات سريعة صُممت لليوتيوبر إكس دريم وأخوه كيمو، من تطوير شاورما جيمر. اختر شخصيتك، اقفز بين المنصات، واجه الأعداء، وحاول تحطم أفضل وقت لك!
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1 md:justify-start">
+                    {["شخصيات مميزة", "أعداء وتحديات", "سباق مع الوقت"].map((feature) => (
+                      <span key={feature} className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-bold text-white/80 sm:text-xs">
+                        {feature}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="relative mx-auto w-full max-w-xs">
+                  <div className="absolute inset-8 rounded-full bg-violet-500/25 blur-3xl" />
+                  <svg viewBox="0 0 260 180" className="relative mx-auto w-full drop-shadow-[0_0_18px_rgba(168,85,247,0.45)]" role="img" aria-label="رسمة يد تحكم بنفسجية">
+                    <defs>
+                      <linearGradient id="welcome-pad" x1="0" x2="1" y1="0" y2="1">
+                        <stop offset="0" stopColor="#d8b4fe" />
+                        <stop offset="0.48" stopColor="#8b5cf6" />
+                        <stop offset="1" stopColor="#4c1d95" />
+                      </linearGradient>
+                      <linearGradient id="welcome-pad-face" x1="0" x2="0" y1="0" y2="1">
+                        <stop offset="0" stopColor="#29214c" />
+                        <stop offset="1" stopColor="#111126" />
+                      </linearGradient>
+                    </defs>
+                    <ellipse cx="130" cy="151" rx="83" ry="11" fill="#7c3aed" opacity=".22" />
+                    <path d="M78 39h104c16 0 28 10 34 27l19 50c7 19-3 33-18 34-11 1-20-8-30-23l-9-13H82l-9 13c-10 15-19 24-30 23-15-1-25-15-18-34l19-50c6-17 18-27 34-27Z" fill="url(#welcome-pad-face)" stroke="url(#welcome-pad)" strokeWidth="5" />
+                    <path d="M75 54h110" stroke="#e9d5ff" strokeWidth="2" opacity=".5" />
+                    <path d="M65 79h34M82 62v34" stroke="#e9d5ff" strokeWidth="8" strokeLinecap="round" />
+                    <path d="M65 79h34M82 62v34" stroke="#7c3aed" strokeWidth="3" strokeLinecap="round" />
+                    <circle cx="181" cy="67" r="7" fill="#fb7185" stroke="#fecdd3" strokeWidth="2" />
+                    <circle cx="198" cy="82" r="7" fill="#facc15" stroke="#fef08a" strokeWidth="2" />
+                    <circle cx="164" cy="82" r="7" fill="#38bdf8" stroke="#bae6fd" strokeWidth="2" />
+                    <circle cx="181" cy="97" r="7" fill="#4ade80" stroke="#bbf7d0" strokeWidth="2" />
+                    <circle cx="112" cy="105" r="12" fill="#15152d" stroke="#a78bfa" strokeWidth="3" />
+                    <circle cx="112" cy="105" r="4" fill="#c4b5fd" />
+                    <circle cx="148" cy="105" r="12" fill="#15152d" stroke="#a78bfa" strokeWidth="3" />
+                    <circle cx="148" cy="105" r="4" fill="#c4b5fd" />
+                    <path d="M108 48h44" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity=".65" />
+                    <path d="m35 53 4 10 10 4-10 4-4 10-4-10-10-4 10-4 4-10ZM225 34l3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Z" fill="#e9d5ff" />
+                    <circle cx="49" cy="111" r="2.5" fill="#f0abfc" />
+                    <circle cx="218" cy="112" r="2.5" fill="#67e8f9" />
+                  </svg>
+                  <div className="relative -mt-1 rounded-xl border border-violet-300/20 bg-black/25 px-3 py-2 text-center">
+                    <p className="text-xs font-black text-violet-100 sm:text-sm">شبّك يد التحكم لتجربة أفضل 🎮</p>
+                    <p className="mt-0.5 text-[10px] font-semibold text-white/55 sm:text-xs">وتقدر تلعب بالكيبورد والماوس بعد</p>
+                  </div>
+                </div>
+
+                <div className="md:col-span-2">
+                  <button
+                    type="button"
+                    autoFocus
+                    onClick={dismissWelcome}
+                    className="w-full rounded-xl border border-fuchsia-200/50 bg-gradient-to-r from-violet-500 to-fuchsia-500 px-5 py-2.5 text-sm font-black text-white shadow-[0_0_24px_-6px_rgba(217,70,239,0.8)] transition hover:brightness-110 sm:text-base"
+                  >
+                    تمام، خلّنا نلعب!
+                  </button>
+                  <p className="mt-1.5 text-[9px] font-semibold text-white/40">اضغط Esc للإغلاق</p>
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </div>
@@ -899,6 +1336,7 @@ export function GameCanvas() {
         </div>
         <div className="flex gap-2">
           {touchBtn(IN_DASH, "⚡")}
+          {touchBtn(IN_ATTACK, "ضرب", "px-3")}
           {touchBtn(IN_JUMP, "قفز", "px-4")}
         </div>
       </div>

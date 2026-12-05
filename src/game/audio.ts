@@ -154,7 +154,7 @@ class GameAudio {
     src.start(at);
   }
 
-  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish") {
+  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill") {
     const ctx = this.ctx;
     const out = this.sfxGain;
     if (!ctx || !out || this.settings.sfx === 0) return;
@@ -184,6 +184,19 @@ class GameAudio {
         break;
       case "finish":
         [523, 659, 784, 1046].forEach((f, i) => this.note(out, "square", f, t + i * 0.1, 0.2, 0.45));
+        break;
+      case "punch":
+        // A short air swish layered with a warm, descending impact thump.
+        this.noise(out, t, 0.14, 0.65, 700);
+        this.noise(out, t, 0.07, 0.2, 3200);
+        this.note(out, "triangle", 125, t, 0.14, 0.8, 42);
+        this.note(out, "sine", 290, t + 0.008, 0.06, 0.24, 110);
+        break;
+      case "kill":
+        // Bright two-note arcade chime with a small sparkle.
+        this.noise(out, t, 0.075, 0.18, 2200);
+        this.note(out, "triangle", 520, t, 0.11, 0.48, 780);
+        this.note(out, "square", 880, t + 0.045, 0.12, 0.2, 1320);
         break;
     }
   }

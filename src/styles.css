@@ -155,3 +155,52 @@
     color: var(--color-foreground);
   }
 }
+
+.game-aim-cursor {
+  position: absolute;
+  z-index: 30;
+  width: 2rem;
+  height: 2rem;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 3px oklch(0.68 0.22 305 / 85%));
+}
+
+.game-aim-cursor svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.game-aim-cursor__pulse {
+  animation: game-aim-pulse 1.1s ease-in-out infinite;
+}
+
+.game-aim-cursor__orbit {
+  transform-origin: 20px 20px;
+  animation: game-aim-spin 2.4s linear infinite;
+}
+
+@keyframes game-aim-pulse {
+  0%,
+  100% {
+    transform: scale(0.9);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes game-aim-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-aim-cursor__pulse,
+  .game-aim-cursor__orbit {
+    animation-duration: 3s;
+  }
+}

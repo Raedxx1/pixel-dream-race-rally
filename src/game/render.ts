@@ -1,12 +1,15 @@
 // Cosmetic-only renderer. Math.random is fine here: it never touches the sim.
 import { TILE, tileAt, type Level, type ThemeId } from "./level";
 import {
+  EV_ATTACK,
   EV_BOMB,
   EV_CHECKPOINT,
   EV_DASH,
   EV_DIE,
+  EV_ENEMY_HIT,
   EV_FINISH,
   EV_JUMP,
+  EV_KILL,
   EV_LAND,
   EV_SLIDE,
   EV_SPRING,
@@ -15,6 +18,7 @@ import {
   PW,
   SUB,
   type SimState,
+  type Enemy,
 } from "./sim";
 import { DEFAULT_SKIN, phaseFor, skinById, type PoseState, type SkinDef, type SkinId } from "./skins";
 import { getSkinCanvas, getSkinGhost } from "./skinSprites";
@@ -518,6 +522,7 @@ export class Renderer {
     ghost: HTMLCanvasElement;
     vignette: HTMLCanvasElement;
   } | null = null;
+  enemySprites: { drone: HTMLImageElement[]; guard: HTMLImageElement[] } | null = null;
   themes = new Map<ThemeId, ThemeAssets>();
   skin: SkinDef;
 
@@ -537,6 +542,13 @@ export class Renderer {
       ghost: buildDream("#ff8a3d"),
       vignette: vig,
     };
+    const loadFrames = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const frame = new Image();
+        frame.src = `/assets/enemies/${prefix}-${i + 1}.png`;
+        return frame;
+      });
+    this.enemySprites = { drone: loadFrames("drone", 4), guard: loadFrames("turret", 6) };
     for (let i = 0; i < 70; i++) this.stars.push({ x: Math.random() * VIEW_W, y: Math.random() * 130, s: Math.random() < 0.15 ? 2 : 1, p: Math.random() * 6 });
     for (let i = 0; i < 26; i++) this.embers.push({ x: Math.random() * VIEW_W, y: Math.random() * VIEW_H, v: 0.15 + Math.random() * 0.35, p: Math.random() * 6 });
   }
@@ -567,6 +579,18 @@ export class Renderer {
     const fy = p.y / SUB + PH;
     const fx = this.skin.fx;
     const dust = fx.dust;
+    if (s.events & EV_ATTACK) {
+      this.burst(cx + p.facing * 8, fy - 9, 8, [fx.accent, "#ffffff", ...fx.dash], 1.7, 2, 0, true);
+    }
+    if (s.events & EV_KILL) {
+      this.burst(s.combatX, s.combatY, 30, fx.boom, 3.4, 3, 0.05, true);
+      this.rings.push({ x: s.combatX, y: s.combatY, r: 3, max: 30, color: fx.boom[0] ?? fx.accent });
+      if (!reducedMotion) this.shake = Math.max(this.shake, 5);
+    }
+    if (s.events & EV_ENEMY_HIT) {
+      this.burst(cx, fy - 9, 18, ["#ff3d5a", "#ffffff", "#ffb347"], 2.6, 2, 0.08, true);
+      if (!reducedMotion) this.flash = Math.max(this.flash, 0.18);
+    }
     if (s.events & (EV_JUMP | EV_WALLJUMP)) {
       this.burst(cx, fy, 8, dust, 1.3, 2, 0.05);
       this.sx = 0.75;
@@ -852,6 +876,10 @@ export class Renderer {
         }
       }
 
+    // Enemies and their shots are part of the deterministic simulation.
+    for (const enemy of s.enemies) drawEnemy(ctx, enemy, t, this.enemySprites);
+    for (const shot of s.shots) drawEnemyShot(ctx, shot.x / SUB, shot.y / SUB, t);
+
     // signs
     ctx.font = "bold 9px Cairo, sans-serif";
     ctx.direction = "rtl";
@@ -890,7 +918,7 @@ export class Renderer {
 
     if (s.deadTimer === 0 && !isDream) {
       const moving = p.onGround && Math.abs(p.vx) > 100;
-      const st: PoseState = p.dashTimer > 0 ? "dash" : !p.onGround ? "air" : moving ? "run" : "idle";
+      const st: PoseState = p.attackTimer > 0 ? "attack" : p.dashTimer > 0 ? "dash" : !p.onGround ? "air" : moving ? "run" : "idle";
       const sprite = getSkinCanvas(skin, { st, ph: phaseFor(st, t, p.vy) });
       const crouchK = p.crouched ? 0.62 : 1;
       ctx.fillStyle = "rgba(0,0,0,0.3)";
@@ -899,6 +927,7 @@ export class Renderer {
       ctx.fill();
       if (sprite) {
         drawSprite(ctx, sprite, px, py, p.facing, this.sx, this.sy * crouchK, this.tilt);
+        if (p.attackTimer > 0) drawAttack(ctx, p.x / SUB, p.y / SUB, p.attackDirX, p.attackDirY, p.attackTimer, skin.fx.accent);
         // Double-jump indicator: bright while available, grey once spent.
         const sparkX = px + PW / 2;
         const sparkY = py + PH - 1 - (sprite.height - 2) * this.sy * crouchK - 3;
@@ -934,6 +963,7 @@ export class Renderer {
       ctx.fillRect(Math.round(px + PW / 2 - 6 + step), Math.round(footY + 1), 5, 1);
       ctx.fillRect(Math.round(px + PW / 2 + 1 - step), Math.round(footY + 1), 5, 1);
       drawSprite(ctx, A.dream, px, py - bob, p.facing, this.sx, this.sy * crouchY, this.tilt);
+      if (p.attackTimer > 0) drawAttack(ctx, px, py - bob, p.attackDirX, p.attackDirY, p.attackTimer, skin.fx.accent);
       // fuse
       const fx = px + PW / 2 - p.facing * 4;
       const fyy = py + PH - 2 - (S - 2) * this.sy * crouchY - bob;
@@ -1020,6 +1050,175 @@ export class Renderer {
       if (this.flash < 0.02) this.flash = 0;
     }
   }
+}
+
+function drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, t: number, sprites: Renderer["enemySprites"]) {
+  const x = Math.round(e.x / SUB);
+  const y = Math.round(e.y / SUB);
+  const frames = e.kind === "brute" ? sprites?.guard : sprites?.drone;
+  const frameIndex = e.kind === "brute"
+    ? e.state === "windup" ? 0 : e.state === "punch" ? 4 : e.state === "recover" ? 5 : Math.floor(t / 10) % 4
+    : e.state === "charge" ? 3 : e.state === "throw" ? 2 : Math.floor(t / 12) % 4;
+  const image = frames?.[frameIndex];
+  if (image?.complete && image.naturalWidth > 0) {
+    if (e.state === "dead" && e.timer <= 0) return;
+    const drawH = e.kind === "brute" ? 38 : 34;
+    const drawW = (image.naturalWidth / image.naturalHeight) * drawH;
+    const centerX = x + e.w / 2;
+    const destY = e.kind === "brute" ? y + e.h - drawH : y + e.h / 2 - drawH / 2;
+    ctx.save();
+    if (e.state === "dead") ctx.globalAlpha = e.timer / 24;
+    ctx.drawImage(image, Math.round(centerX - drawW / 2), destY, drawW, drawH);
+    if (e.kind === "brute" && e.state === "windup") {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = "rgba(255,224,102,.8)";
+      ctx.fillRect(Math.round(centerX - 3), destY + 3, 6, 3);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.round(centerX - 1), destY + 3, 2, 2);
+    }
+    if (e.kind === "brute" && e.state === "punch") {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = "rgba(255,224,102,.35)";
+      ctx.fillRect(Math.round(centerX + e.facing * 8 - 7), destY + 16, 14, 10);
+      ctx.fillStyle = "#ffe066";
+      ctx.fillRect(Math.round(centerX + e.facing * 14 - 3), destY + 18, 6, 5);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.round(centerX + e.facing * 17 - 1), destY + 19, 3, 2);
+    }
+    if (e.kind === "flyer" && e.state === "charge") {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = "rgba(124,242,255,.45)";
+      ctx.fillRect(Math.round(centerX - 6), destY + drawH - 8, 12, 8);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(Math.round(centerX - 2), destY + drawH - 5, 4, 3);
+    }
+    ctx.restore();
+    return;
+  }
+  if (e.state === "dead") {
+    if (e.timer <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = e.timer / 24;
+  }
+  if (e.kind === "brute") {
+    const crouch = e.state === "windup" ? 3 : 0;
+    const punch = e.state === "punch";
+    ctx.fillStyle = "rgba(0,0,0,.35)";
+    ctx.fillRect(x + 2, y + e.h - 1, e.w + 2, 2);
+    ctx.fillStyle = "#17391f";
+    ctx.fillRect(x + 2, y + 8 + crouch, 15, 10 - crouch);
+    ctx.fillStyle = "#3fbf6a";
+    ctx.fillRect(x + 1, y + 5 + crouch, 16, 10 - crouch);
+    ctx.fillStyle = "#86e89a";
+    ctx.fillRect(x + 4, y + 6 + crouch, 9, 3);
+    ctx.fillStyle = "#e8384f";
+    ctx.fillRect(x + 3, y + 2 + crouch, 12, 7);
+    ctx.fillStyle = "#ff8b9b";
+    ctx.fillRect(x + 5, y + 3 + crouch, 6, 2);
+    ctx.fillStyle = e.state === "windup" ? "#ffe066" : "#ffffff";
+    ctx.fillRect(x + (e.facing > 0 ? 11 : 4), y + 5 + crouch, 2, 2);
+    ctx.fillStyle = "#16101f";
+    ctx.fillRect(x + (e.facing > 0 ? 12 : 5), y + 6 + crouch, 1, 1);
+    ctx.fillStyle = "#245137";
+    ctx.fillRect(x + 3, y + 16, 4, 4);
+    ctx.fillRect(x + 12, y + 16, 4, 4);
+    if (punch) {
+      const armX = e.facing > 0 ? x + 17 : x - 7;
+      ctx.fillStyle = "#3fbf6a";
+      ctx.fillRect(armX, y + 9, 9, 4);
+      ctx.fillStyle = "#ffe066";
+      ctx.fillRect(armX + (e.facing > 0 ? 6 : 0), y + 8, 4, 6);
+    }
+    if (e.state === "windup") {
+      ctx.fillStyle = "#ffe066";
+      ctx.fillRect(x + (e.facing > 0 ? 18 : -5), y - 5, 3, 2);
+    }
+  } else {
+    const flap = Math.sin((t + e.timer) / 3) * (e.state === "charge" ? 8 : 5);
+    const cx = x + 9;
+    const cy = y + 8;
+    ctx.fillStyle = e.state === "charge" ? "#ff7ad9" : "#ff9cda";
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, cy - 1);
+    ctx.lineTo(x - 4, cy - 5 - flap);
+    ctx.lineTo(x + 3, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx + 4, cy - 1);
+    ctx.lineTo(x + 22, cy - 5 + flap);
+    ctx.lineTo(x + 15, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#5a2aa8";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 7, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#b98cff";
+    ctx.fillRect(cx - 4, cy - 6, 7, 3);
+    ctx.fillStyle = "#fff7b0";
+    ctx.fillRect(cx + e.facing * 2, cy - 2, 3, 3);
+    ctx.fillStyle = "#ff7ad9";
+    ctx.fillRect(cx + e.facing * 2, cy + 3, 4, 2);
+    if (e.state === "charge") {
+      ctx.fillStyle = "rgba(124,242,255,.35)";
+      ctx.beginPath();
+      ctx.arc(cx + e.facing * 9, cy + 3, 7 + (e.timer % 5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#7cf2ff";
+      ctx.fillRect(cx + e.facing * 8, cy + 2, 3, 3);
+    }
+  }
+  if (e.state === "dead") ctx.restore();
+}
+
+function drawEnemyShot(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  const pulse = t % 4 < 2;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = "rgba(124,242,255,.25)";
+  ctx.fillRect(Math.round(x - 5), Math.round(y - 5), 10, 10);
+  ctx.fillStyle = "#7cf2ff";
+  ctx.fillRect(Math.round(x - (pulse ? 3 : 2)), Math.round(y - (pulse ? 2 : 3)), pulse ? 6 : 4, pulse ? 4 : 6);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(Math.round(x - 1), Math.round(y - 1), 2, 2);
+  ctx.restore();
+}
+
+function drawAttack(ctx: CanvasRenderingContext2D, x: number, y: number, dirX: number, dirY: number, frame: number, accent: string) {
+  const radius = 14 + Math.min(21, frame * 2.6);
+  const cx = Math.round(x + PW / 2);
+  const cy = Math.round(y + PH / 2);
+  const alpha = Math.max(0.25, 1 - Math.max(0, frame - 6) * 0.18);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.atan2(dirY, dirX));
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = alpha * 0.16;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, radius, -0.55, 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = alpha * 0.95;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, -0.55, 0.55);
+  ctx.stroke();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 4, -0.48, 0.48);
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  const tipX = Math.round(Math.cos(0.55) * radius);
+  const tipY = Math.round(Math.sin(0.55) * radius);
+  ctx.fillRect(tipX - 1, tipY - 1, 3, 3);
+  ctx.fillRect(tipX - 1, -tipY - 1, 3, 3);
+  ctx.restore();
 }
 
 function drawSprite(
