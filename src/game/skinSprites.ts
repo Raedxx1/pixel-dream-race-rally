@@ -1,7 +1,7 @@
 // Turns the pure skin Grids into cached canvases (browser only). Cosmetic: never read by the sim.
 import { paintSkin, poseKey, type Grid, type Pose, type SkinDef } from "./skins";
 
-function toCanvas(g: Grid): HTMLCanvasElement {
+export function toCanvas(g: Grid): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = g.w;
   c.height = g.h;
@@ -35,10 +35,10 @@ export function getSkinCanvas(def: SkinDef, pose: Pose): HTMLCanvasElement | nul
 }
 
 /** Tinted silhouette used for the dash afterimage. */
-export function getSkinGhost(def: SkinDef): HTMLCanvasElement | null {
-  const base = getSkinCanvas(def, { st: "dash", ph: 0 });
+export function getSkinGhost(def: SkinDef, pose: Pose = { st: "dash", ph: 0 }): HTMLCanvasElement | null {
+  const base = getSkinCanvas(def, pose);
   if (!base) return null;
-  const key = `${def.id}:ghost`;
+  const key = `${poseKey(def.id, pose)}:ghost`;
   let c = cache.get(key);
   if (!c) {
     c = document.createElement("canvas");

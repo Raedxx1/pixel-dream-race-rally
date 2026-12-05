@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
+import { Button } from "@/components/ui/button";
 
 import {
   CONTROL_ACTIONS,
@@ -11,7 +12,7 @@ import {
   type ControlSettings,
 } from "@/game/controls";
 import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
-import { TEST_ROOM, WORLDS, type Level } from "@/game/level";
+import { TEST_ROOM, WORLDS, CAMPAIGN_LEVELS, PRACTICE_LEVELS, type Level } from "@/game/level";
 import { audio, loadAudioSettings, DEFAULT_AUDIO, type AudioSettings } from "@/game/audio";
 import { InputRecorder, verifyReplay } from "@/game/recorder";
 import { Renderer, VIEW_H, VIEW_W } from "@/game/render";
@@ -20,7 +21,6 @@ import {
   createSim,
   formatTime,
   hashState,
-  step,
   EV_ATTACK,
   EV_BOMB,
   EV_CHECKPOINT,
@@ -30,6 +30,7 @@ import {
   EV_JUMP,
   EV_KILL,
   EV_SPRING,
+  EV_SWITCH,
   EV_WALLJUMP,
   PW,
   PH,
@@ -38,7 +39,9 @@ import {
 } from "@/game/sim";
 import { AR } from "@/game/strings.ar";
 import { RunVideoRecorder } from "@/game/video";
-import { DEFAULT_SKIN, SKINS, SKIN_STORAGE_KEY, isSkinId, type SkinId } from "@/game/skins";
+import { DEFAULT_SKIN, SKINS, SKIN_STORAGE_KEY, isSkinId, skinById, type SkinId } from "@/game/skins";
+import { BOSS_SEEN_KEY, cinematicLine, createCinematic, advanceCinematic, recordGameplayStep, type BossCinematic, type CinematicKind } from "@/game/bossCinematic";
+import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "@/game/boss";
 import { SkinPreview } from "./SkinPreview";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
@@ -118,8 +121,8 @@ function readMouseAimInput(canvas: HTMLCanvasElement, s: SimState, renderer: Ren
   if (!pointer.active) return 0;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return 0;
-  const mouseX = ((pointer.x - rect.left) / rect.width) * VIEW_W;
-  const mouseY = ((pointer.y - rect.top) / rect.height) * VIEW_H;
+  const mouseX = ((pointer.x - rect.left) / rect.width) * renderer.viewWidth;
+  const mouseY = ((pointer.y - rect.top) / rect.height) * renderer.viewHeight;
   const playerX = s.player.x / SUB + PW / 2 - renderer.camX;
   const playerY = s.player.y / SUB + PH / 2 - renderer.camY;
   const angle = Math.atan2(mouseY - playerY, mouseX - playerX);
@@ -146,8 +149,6 @@ function positionAimCursor(cursor: HTMLDivElement | null, canvas: HTMLCanvasElem
   cursor.style.opacity = "1";
 }
 
-const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...WORLDS];
-
 type Mode = "speedrun" | "practice";
 
 interface Split {
@@ -173,6 +174,7 @@ interface Hud {
   deaths: number;
   kills: number;
   boost: number;
+  switchMask: number;
 }
 
 type SubmissionState = "idle" | "starting" | "recording" | "uploading" | "pending" | "error";
@@ -210,7 +212,7 @@ export function GameCanvas() {
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeOpenRef = useRef(false);
-  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0 });
+  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0 });
   const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
   const [controls, setControls] = useState<ControlSettings>(() => defaultControlSettings());
   const controlsRef = useRef(controls);
@@ -218,7 +220,6 @@ export function GameCanvas() {
   const [bindingKey, setBindingKey] = useState<ControlAction | null>(null);
   const bindingKeyRef = useRef<ControlAction | null>(null);
   const [best, setBest] = useState<number | null>(null);
-  const [box, setBox] = useState({ w: 0, h: 0 });
   const [submission, setSubmission] = useState<SubmissionState>("idle");
   const [submissionError, setSubmissionError] = useState("");
   const navigate = useNavigate();
@@ -230,6 +231,35 @@ export function GameCanvas() {
   const segmentsRef = useRef<SegmentPayload[]>([]);
   const pendingUploadRef = useRef<PendingUpload | null>(null);
   const statsRef = useRef({ baseFrames: 0, baseDeaths: 0, levelLabel: "" });
+  const cinematicRef = useRef<BossCinematic | null>(null);
+  const [cinematic, setCinematic] = useState<BossCinematic | null>(null);
+  const bossIntroPlayedRef = useRef(false);
+  const bossDefeatPlayedRef = useRef(false);
+  const [bossHealth, setBossHealth] = useState<{ hp: number; playerHp: number } | null>(null);
+
+  const finishCinematic = () => {
+    const scene = cinematicRef.current;
+    if (scene?.kind === "intro") {
+      try { localStorage.setItem(BOSS_SEEN_KEY, "seen"); } catch { /* Session still completes the scene. */ }
+    }
+    cinematicRef.current = null;
+    rendererRef.current.cinematic = null;
+    keysRef.current = 0; touchRef.current = 0; mouseButtonsRef.current = 0;
+    setCinematic(null);
+  };
+  const beginCinematic = (kind: CinematicKind) => {
+    let seen = false;
+    try { seen = localStorage.getItem(BOSS_SEEN_KEY) === "seen"; } catch { /* First encounter stays unskippable. */ }
+    const scene = createCinematic(kind, skinById(skinRef.current).name, seen);
+    cinematicRef.current = scene; rendererRef.current.cinematic = scene; setCinematic(scene);
+    keysRef.current = 0; touchRef.current = 0; mouseButtonsRef.current = 0;
+  };
+  const nextCinematicLine = () => {
+    const scene = cinematicRef.current;
+    if (!scene) return;
+    if (advanceCinematic(scene)) finishCinematic();
+    else setCinematic({ ...scene });
+  };
 
   useEffect(() => {
     const s = loadAudioSettings();
@@ -316,19 +346,21 @@ export function GameCanvas() {
     }
   };
 
-  const levels = mode === "speedrun" ? WORLDS : PRACTICE_LEVELS;
+  const levels = mode === "speedrun" ? CAMPAIGN_LEVELS : PRACTICE_LEVELS;
   const level = levels[levelIdx] ?? TEST_ROOM;
   const doneFrames = splits.reduce((a, s) => a + s.frames, 0);
   const doneDeaths = splits.reduce((a, s) => a + s.deaths, 0);
 
   const loadLevel = useCallback((lv: Level) => {
+    cinematicRef.current = null; setCinematic(null); setBossHealth(null);
+    bossIntroPlayedRef.current = false; bossDefeatPlayedRef.current = false;
     levelRef.current = lv;
     simRef.current = createSim(lv);
     recRef.current = new InputRecorder();
     rendererRef.current = new Renderer(skinRef.current);
     keysRef.current = 0;
     runningRef.current = true;
-    setHud({ frames: 0, deaths: 0, kills: 0, boost: 0 });
+    setHud({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0 });
     setScreen({ kind: "play" });
     audio.playMusic(lv.theme);
   }, []);
@@ -452,6 +484,7 @@ export function GameCanvas() {
   );
 
   const toMenu = useCallback(() => {
+    cinematicRef.current = null; rendererRef.current.cinematic = null; setCinematic(null);
     runningRef.current = false;
     cancelActiveRun();
     setScreen({ kind: "menu" });
@@ -482,8 +515,9 @@ export function GameCanvas() {
   const onFinish = useCallback(
     (split: Split) => {
       runningRef.current = false;
+      setHud(current => ({ ...current, frames: split.frames, deaths: split.deaths }));
       setSplits((prev) => [...prev, split]);
-      const isLast = mode === "speedrun" && levelIdx === WORLDS.length - 1;
+      const isLast = mode === "speedrun" && levelIdx === CAMPAIGN_LEVELS.length - 1;
       if (mode === "speedrun") {
         segmentsRef.current.push({
           levelId: level.id,
@@ -526,6 +560,12 @@ export function GameCanvas() {
         return;
       }
       const sc = screenRef.current.kind;
+      if (cinematicRef.current && (e.code === "Enter" || e.code === "Space" || (keyboardInput(e.code, controlsRef.current) & IN_JUMP) !== 0)) {
+        if (e.target instanceof HTMLElement && e.target.closest("button")) return;
+        e.preventDefault();
+        if (!e.repeat) nextCinematicLine();
+        return;
+      }
       if (e.code === "Escape") {
         if (welcomeOpenRef.current) {
           dismissWelcome();
@@ -544,6 +584,7 @@ export function GameCanvas() {
         sc !== "settings" &&
         sc !== "skins"
       ) {
+        if (cinematicRef.current && !cinematicRef.current.canSkip) return;
         actionsRef.current.restart();
         return;
       }
@@ -624,8 +665,13 @@ export function GameCanvas() {
           }
         }
       }
-      Object.assign(uiPad, { confirm: padConfirm, back: padBack, left: padLeft, right: padRight, up: padUp, down: padDown });
-      if (runningRef.current) {
+      if (runningRef.current && cinematicRef.current) {
+        acc = 0;
+        const scene = cinematicRef.current;
+        scene.elapsed += dt;
+        if (padConfirm && !uiPad.confirm) nextCinematicLine();
+        if (++hudTick % 6 === 0 && cinematicRef.current) setCinematic({ ...cinematicRef.current });
+      } else if (runningRef.current) {
         acc += dt;
         const { steps, rest } = consumeSteps(acc);
         acc = rest;
@@ -639,8 +685,7 @@ export function GameCanvas() {
           if (controlsRef.current.mouseAim && gamepadInput === 0 && keyboardMouseAttack) {
             input |= readMouseAimInput(canvas, s, rendererRef.current, aimPointerRef.current);
           }
-          recRef.current.push(input);
-          step(lv, s, input);
+          recordGameplayStep(lv, s, recRef.current, input, cinematicRef.current);
           rendererRef.current.onEvents(s, reduced);
           const ev = s.events;
           if (ev & EV_ATTACK) audio.sfx("punch");
@@ -651,6 +696,10 @@ export function GameCanvas() {
           if (ev & EV_DIE) audio.sfx("die");
           if (ev & EV_SPRING) audio.sfx("spring");
           if (ev & EV_CHECKPOINT) audio.sfx("checkpoint");
+          if (ev & EV_SWITCH) audio.sfx("checkpoint");
+          if (ev & EV_BOSS_HIT) audio.sfx("punch");
+          if (ev & EV_BOSS_HURT) audio.sfx("die");
+          if (ev & EV_BOSS_DEFEAT) audio.sfx("finish");
           if (ev & EV_FINISH) audio.sfx("finish");
           if (s.events & EV_FINISH) {
             onFinishRef.current({
@@ -660,9 +709,36 @@ export function GameCanvas() {
               verified: verifyReplay(lv, recRef.current.frames, hashState(s)),
             });
           }
+          if (s.boss && s.boss.phase !== "dormant" && !bossIntroPlayedRef.current) {
+            bossIntroPlayedRef.current = true; beginCinematic("intro"); acc = 0; break;
+          }
+          if (s.boss?.phase === "defeated" && !bossDefeatPlayedRef.current) {
+            bossDefeatPlayedRef.current = true; beginCinematic("defeat"); acc = 0; break;
+          }
         }
-        if (++hudTick % 6 === 0) setHud({ frames: s.frame, deaths: s.deaths, kills: s.kills, boost: s.boost });
+        if (++hudTick % 6 === 0) {
+          setHud({ frames: s.frame, deaths: s.deaths, kills: s.kills, boost: s.boost, switchMask: s.switchMask });
+          setBossHealth(s.boss && s.boss.phase !== "dormant" ? { hp: s.boss.hp, playerHp: s.boss.playerHp } : null);
+        }
       } else acc = 0;
+      Object.assign(uiPad, { confirm: padConfirm, back: padBack, left: padLeft, right: padRight, up: padUp, down: padDown });
+      // Rasterize Arabic at display density, not at the 480px simulation resolution.
+      // Nearest-neighbour sprite drawing keeps the artwork pixelated; glyphs retain their dots.
+      const width = Math.max(1, canvas.clientWidth);
+      const height = Math.max(1, canvas.clientHeight);
+      const zoom = Math.min(width / VIEW_W, height / VIEW_H);
+      const renderer = rendererRef.current;
+      renderer.viewWidth = width / zoom;
+      renderer.viewHeight = height / zoom;
+      const displayScale = Math.min(4, Math.max(2, Math.ceil(zoom * window.devicePixelRatio)));
+      const renderWidth = Math.ceil(renderer.viewWidth * displayScale);
+      const renderHeight = Math.ceil(renderer.viewHeight * displayScale);
+      if (canvas.width !== renderWidth || canvas.height !== renderHeight) {
+        canvas.width = renderWidth;
+        canvas.height = renderHeight;
+      }
+      ctx.setTransform(displayScale, 0, 0, displayScale, 0, 0);
+      ctx.imageSmoothingEnabled = false;
       rendererRef.current.draw(ctx, lv, s);
       raf = requestAnimationFrame(loop);
     };
@@ -670,31 +746,11 @@ export function GameCanvas() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  // Fit the play field to the largest 16:9 box the page can offer, so the game fills the screen
-  // without stretching the pixel art.
-  useEffect(() => {
-    const el = areaRef.current;
-    if (!el) return;
-    const fit = () => {
-      const r = el.getBoundingClientRect();
-      const w = Math.max(1, Math.min(r.width, (r.height * VIEW_W) / VIEW_H));
-      setBox({ w, h: (w * VIEW_H) / VIEW_W });
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    window.addEventListener("resize", fit);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", fit);
-    };
-  }, []);
-
   const touchBtn = (bit: number, label: string, cls = "") => (
-    <button
+    <Button
       type="button"
       aria-label={label}
-      className={`flex h-14 min-w-12 touch-none select-none items-center justify-center rounded-xl border-2 border-primary/60 bg-card/70 px-2 text-base font-bold text-foreground active:bg-primary active:text-primary-foreground ${cls}`}
+      className={`flex h-14 w-full min-w-0 touch-none select-none items-center justify-center rounded-lg border-2 border-primary/60 bg-card/70 px-0 text-sm font-bold text-foreground active:bg-primary active:text-primary-foreground ${cls}`}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         touchRef.current |= bit;
@@ -704,7 +760,7 @@ export function GameCanvas() {
       onLostPointerCapture={() => (touchRef.current &= ~bit)}
     >
       {label}
-    </button>
+    </Button>
   );
 
   const bigBtn =
@@ -714,30 +770,29 @@ export function GameCanvas() {
   const menuBtn =
     "rounded-xl border-2 border-primary/50 bg-card/80 px-2 py-2 text-sm font-bold hover:border-primary hover:bg-card md:py-3 md:text-lg";
   const panel =
-    "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto rounded-xl bg-background/85 p-3 text-center backdrop-blur-sm";
+    "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-background/85 p-3 text-center backdrop-blur-sm";
   const playing = screen.kind === "play";
   const totalFrames = mode === "speedrun" ? doneFrames + (playing ? hud.frames : 0) : hud.frames;
   const totalDeaths = (mode === "speedrun" ? doneDeaths : 0) + (playing ? hud.deaths : 0);
-  const showHud =
-    screen.kind === "play" || screen.kind === "levelDone" || screen.kind === "runDone";
+  const showHud = !cinematic && (
+    screen.kind === "play" || screen.kind === "levelDone" || screen.kind === "runDone");
   const levelLabel =
     mode === "speedrun"
-      ? `${AR.level} ${levelIdx + 1}/${WORLDS.length} · ${level.name}`
+      ? `${level.boss ? "مواجهة أبوخشم" : `${AR.level} ${level.difficulty ?? 1}/${WORLDS.length}`} · ${level.name}`
       : level.name;
   statsRef.current = { baseFrames: doneFrames, baseDeaths: doneDeaths, levelLabel };
 
   return (
-    <div className="flex h-full w-full min-h-0 flex-col gap-2">
-      <div ref={areaRef} className="relative flex min-h-0 flex-1 items-center justify-center">
+    <div className="relative h-full w-full min-h-0 overflow-hidden">
+      <div ref={areaRef} className="absolute inset-0">
         <div
-          className="relative aspect-video max-h-full max-w-full w-full overflow-hidden rounded-xl border-4 border-primary/40 bg-black shadow-[0_0_60px_-10px_var(--primary)]"
-          style={box.w > 0 ? { width: box.w, height: box.h } : undefined}
+          className="relative h-full w-full overflow-hidden bg-background"
         >
           <canvas
             ref={canvasRef}
             width={VIEW_W}
             height={VIEW_H}
-            className={`absolute inset-0 block h-full w-full bg-black [image-rendering:pixelated] ${screen.kind === "play" && controls.showAimCursor && aimCursorVisible ? "cursor-none" : ""}`}
+            className={`absolute inset-0 block h-full w-full bg-background ${screen.kind === "play" && controls.showAimCursor && aimCursorVisible ? "cursor-none" : ""}`}
             onPointerMove={(e) => {
               if (e.pointerType !== "mouse") return;
               aimPointerRef.current = { x: e.clientX, y: e.clientY, active: true };
@@ -772,6 +827,18 @@ export function GameCanvas() {
             }}
             aria-label="ساحة اللعب"
           />
+
+          {playing && cinematic && (
+            <div className="pointer-events-none absolute inset-0 z-40" dir="rtl">
+              <Button variant="ghost" aria-label="الجملة التالية" className="pointer-events-auto absolute inset-0 h-full w-full rounded-none bg-transparent p-0 hover:bg-transparent" onClick={nextCinematicLine}>
+                <span aria-hidden="true" className="absolute bottom-3 left-3 text-accent">←</span>
+              </Button>
+              <span className="absolute left-2 top-2 bg-background/90 px-2 py-1 text-[10px] font-bold text-accent md:text-xs">المؤقت متوقف</span>
+              {cinematic.canSkip && <Button variant="secondary" size="sm" className="pointer-events-auto absolute right-2 top-2 h-7 text-xs" onClick={finishCinematic}>تخطي المشهد ←</Button>}
+              <p role="status" className="sr-only">{cinematicLine(cinematic).speaker}: {cinematicLine(cinematic).text}</p>
+            </div>
+          )}
+          {playing && bossHealth && <p className="sr-only" role="status">صحة خشمريتا: {bossHealth.hp} من 12. صحتك: {bossHealth.playerHp} من 3.</p>}
 
           {screen.kind === "play" && controls.showAimCursor && (
             <div
@@ -1019,7 +1086,8 @@ export function GameCanvas() {
           )}
 
           {screen.kind === "skins" && (
-            <div className={panel}>
+            <div className={panel.replace("flex flex-col items-center justify-center", "block")}>
+              <div className="flex min-h-full flex-col items-center justify-center gap-3">
               <p className="text-2xl font-black text-primary md:text-4xl">🎭 الشخصيات</p>
               <p className="text-xs font-bold text-muted-foreground md:text-sm">
                 شخصيات متابعين اكس دريم. الشكل فقط، واللعب نفسه ما يتغير.
@@ -1053,27 +1121,30 @@ export function GameCanvas() {
               <button type="button" onClick={toMenu} className={ghostBtn}>
                 {AR.back}
               </button>
+              </div>
             </div>
           )}
 
           {screen.kind === "select" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-xl bg-background/75 p-4 text-center backdrop-blur-sm">
-              <p className="text-2xl font-black text-accent md:text-4xl">{AR.chooseLevel}</p>
-              <div className="grid w-full max-w-2xl grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-y-auto rounded-xl bg-background/75 p-2 text-center backdrop-blur-sm md:gap-4 md:p-4">
+              <p className="text-base font-black text-accent md:text-4xl">{AR.chooseLevel}</p>
+              <div className="grid w-full max-w-2xl shrink-0 grid-cols-3 gap-1 md:gap-3">
                 {PRACTICE_LEVELS.map((lv, i) => (
-                  <button
+                  <Button
                     key={lv.id}
                     type="button"
+                    variant="outline"
                     onClick={() => startPractice(i)}
-                    className="rounded-xl border-2 border-primary/50 bg-card/80 px-3 py-4 text-lg font-bold hover:border-primary hover:bg-card"
+                    className="h-auto flex-col gap-0.5 whitespace-normal rounded-lg border-2 border-primary/50 bg-card/80 px-1 py-1 text-xs font-bold hover:border-primary hover:bg-card md:gap-1 md:px-3 md:py-3 md:text-lg"
                   >
-                    {i > 0 && (
-                      <span className="block text-xs text-muted-foreground">
-                        {AR.level} {i}
+                    {lv.difficulty && (
+                      <span className="block text-[9px] text-muted-foreground md:text-xs">
+                        {AR.level} {lv.difficulty}
                       </span>
                     )}
                     {lv.name}
-                  </button>
+                    {lv.difficultyName && <span className="text-[9px] font-bold text-accent md:text-xs">{lv.difficultyName} · {"◆".repeat(lv.difficulty ?? 1)}</span>}
+                  </Button>
                 ))}
               </div>
               <button type="button" onClick={toMenu} className={ghostBtn}>
@@ -1084,7 +1155,7 @@ export function GameCanvas() {
 
           {screen.kind === "levelDone" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-background/80 text-center">
-              <p className="text-3xl font-black text-primary md:text-4xl">{AR.levelDone}</p>
+              <p className="text-3xl font-black text-primary md:text-4xl">{level.boss ? "هزمت أبوخشم!" : AR.levelDone}</p>
               <p className="text-xl font-bold">
                 {AR.split}:{" "}
                 <span dir="ltr" className="tabular-nums">
@@ -1108,9 +1179,9 @@ export function GameCanvas() {
               </p>
               <div className="mt-2 flex flex-wrap justify-center gap-3">
                 {(mode === "speedrun" || levelIdx < PRACTICE_LEVELS.length - 1) && (
-                  <button type="button" onClick={nextLevel} className={bigBtn}>
-                    {AR.next}
-                  </button>
+                  <Button type="button" onClick={nextLevel} className={`h-auto ${bigBtn}`}>
+                    {levels[levelIdx + 1]?.boss ? "واجه أبوخشم ←" : level.boss ? "كمل للمرحلة الثالثة ←" : AR.next}
+                  </Button>
                 )}
                 {mode === "practice" && (
                   <button type="button" onClick={restart} className={ghostBtn}>
@@ -1154,7 +1225,7 @@ export function GameCanvas() {
               </p>
               {submission === "uploading" && (
                 <p role="status" className="rounded-lg bg-muted px-4 py-2 text-sm font-bold">
-                  جارٍ رفع الفيديو والتحقق من المراحل الخمس...
+                  جارٍ رفع الفيديو والتحقق من المراحل الخمس ومواجهة أبوخشم...
                 </p>
               )}
               {submission === "pending" && (
@@ -1223,7 +1294,7 @@ export function GameCanvas() {
                 <span className="ml-1 text-emerald-300">+{hud.boost * 4}%</span>
               </div>
               <div
-                className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center md:bottom-3"
+                className="pointer-events-none absolute inset-x-0 bottom-20 flex justify-center md:bottom-3 [@media(pointer:coarse)]:bottom-20"
                 data-testid="hud-level"
               >
                 <span className="rounded-lg bg-background/70 px-2 py-0.5 text-xs font-bold text-muted-foreground md:text-sm">
@@ -1231,6 +1302,15 @@ export function GameCanvas() {
                   {levelLabel}
                 </span>
               </div>
+              {Boolean(level.mechanics?.switches.length) && (
+                <div className="pointer-events-none absolute right-2 top-10 flex gap-2 rounded-md bg-background/80 px-2 py-1 text-xs font-bold md:right-3 md:top-14" aria-label="حالة أزرار البوابات">
+                  {level.mechanics?.switches.map(button => (
+                    <span key={button.id} className={(hud.switchMask & (1 << button.id)) !== 0 ? "text-accent" : "text-muted-foreground"}>
+                      {(hud.switchMask & (1 << button.id)) !== 0 ? "◆" : "◇"} {button.id + 1}
+                    </span>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -1325,21 +1405,20 @@ export function GameCanvas() {
           )}
         </div>
       </div>
-      <p className="hidden text-center text-xs text-muted-foreground md:block">{AR.controls}</p>
       {/* Touch controls: left cluster = movement, right cluster = actions (screen order in LTR). */}
-      <div dir="ltr" className="flex w-full items-end justify-between gap-1 px-1 pb-1 md:hidden">
-        <div className="flex gap-2">
+      {playing && !cinematic && <div dir="ltr" className="absolute inset-x-0 bottom-0 z-50 hidden w-full grid-cols-[4fr_3fr] items-end gap-2 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] max-md:grid [@media(pointer:coarse)]:grid">
+        <div className="grid min-w-0 grid-cols-4 gap-1">
           {touchBtn(IN_LEFT, "←")}
           {touchBtn(IN_DOWN, "↓")}
           {touchBtn(IN_UP, "↑")}
           {touchBtn(IN_RIGHT, "→")}
         </div>
-        <div className="flex gap-2">
+        <div className="grid min-w-0 grid-cols-3 gap-1">
           {touchBtn(IN_DASH, "⚡")}
-          {touchBtn(IN_ATTACK, "ضرب", "px-3")}
-          {touchBtn(IN_JUMP, "قفز", "px-4")}
+          {touchBtn(IN_ATTACK, "ضرب")}
+          {touchBtn(IN_JUMP, "قفز")}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

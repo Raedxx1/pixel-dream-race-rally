@@ -63,7 +63,7 @@ export function loadControlSettings(): ControlSettings {
     const mouse = { ...DEFAULT_CONTROLS.mouse };
     const gamepad = { ...DEFAULT_CONTROLS.gamepad };
     for (const action of CONTROL_ACTIONS) {
-      const key = saved.keys?.[action];
+      const key: unknown = saved.keys?.[action];
       const mouseButton = saved.mouse?.[action];
       const padButton = saved.gamepad?.[action];
       if (typeof key === "string" && key.length > 0 && key.length < 40) keys[action] = [key];
@@ -72,7 +72,7 @@ export function loadControlSettings(): ControlSettings {
         if (valid.length) keys[action] = valid;
       }
       if (mouseButton === null || mouseButton === 0 || mouseButton === 1 || mouseButton === 2) mouse[action] = mouseButton;
-      if (Number.isInteger(padButton) && padButton! >= 0 && padButton! <= 31) gamepad[action] = padButton!;
+      if (typeof padButton === "number" && Number.isInteger(padButton) && padButton >= 0 && padButton <= 31) gamepad[action] = padButton;
     }
     return {
       keys,

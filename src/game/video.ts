@@ -36,7 +36,11 @@ export class RunVideoRecorder {
     output.height = 540;
     const ctx = output.getContext("2d");
     if (!ctx) throw new Error("تعذر تجهيز فيديو الجولة");
-    ctx.imageSmoothingEnabled = false;
+    // The source already contains crisp pixel art and high-density Arabic text.
+    // Smooth downsampling preserves glyph dots when fitting the recording to 960px.
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const background = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
     this.stream = output.captureStream(30);
     this.chunks = [];
     this.recorder = new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond: 1_500_000 });
@@ -46,7 +50,12 @@ export class RunVideoRecorder {
     this.active = true;
     const draw = () => {
       if (!this.active) return;
-      ctx.drawImage(this.source, 0, 0, output.width, output.height);
+      const scale = Math.min(output.width / this.source.width, output.height / this.source.height);
+      const width = this.source.width * scale;
+      const height = this.source.height * scale;
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, output.width, output.height);
+      ctx.drawImage(this.source, (output.width - width) / 2, (output.height - height) / 2, width, height);
       const current = this.meta();
       ctx.fillStyle = "rgba(18, 10, 35, 0.82)";
       ctx.fillRect(16, 16, 250, 56);

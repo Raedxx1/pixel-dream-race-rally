@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
-import { verifySpeedrun } from "@/game/run";
+import { GAME_VERSION, assertCurrentGameVersion, verifySpeedrun } from "@/game/run";
 
 const PAGE_SIZE = 50;
 
@@ -41,7 +41,7 @@ export const beginSpeedrun = createServerFn({ method: "POST" })
     if (cleanupError) throw new Error("تعذر تجهيز الجولة");
     const { data, error } = await supabaseAdmin
       .from("speedruns")
-      .insert({ user_id: context.userId, status: "recording", game_version: "1" })
+      .insert({ user_id: context.userId, status: "recording", game_version: GAME_VERSION })
       .select("id")
       .single();
     if (error || !data) throw new Error("تعذر بدء تسجيل الجولة");
@@ -82,12 +82,13 @@ export const submitSpeedrun = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { data: run, error: runError } = await context.supabase
       .from("speedruns")
-      .select("id, status, user_id")
+      .select("id, status, user_id, game_version")
       .eq("id", data.runId)
       .eq("user_id", context.userId)
       .single();
     if (runError || !run || run.status !== "recording")
       throw new Error("هذه الجولة لا تنتظر الإرسال");
+    assertCurrentGameVersion(run.game_version);
     const expectedPrefix = `${context.userId}/${data.runId}/run.`;
     if (!data.videoPath.startsWith(expectedPrefix) || !/\.(webm|mp4)$/.test(data.videoPath)) {
       throw new Error("مسار الفيديو غير صالح");

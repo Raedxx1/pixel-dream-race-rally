@@ -25,7 +25,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   return (
-    <main className="flex h-dvh w-full flex-col overflow-hidden bg-background p-2 text-foreground">
+    <main className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       <GameCanvas />
     </main>
   );

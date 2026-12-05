@@ -2,6 +2,8 @@
 // positions and velocities are in subpixels (1px = 256). No clocks, no randomness.
 import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
 import { TILE, tileAt, type Level } from "./level";
+import { collisionLevel, gateOpen, pressStageSwitches, stageHits, ziplinePoint } from "./stageMechanics";
+import { createBoss, hashBoss, updateBoss, type BossState } from "./boss";
 
 export const SUB = 256;
 export const STEP_HZ = 60;
@@ -43,6 +45,14 @@ export const C = {
   attackFrames: 10,
 } as const;
 
+// Shared attack timings and geometry: renderer and replay use the same values.
+export const ENEMY_COMBAT = {
+  guardWindup: 30, guardLock: 10, guardActive: 8, guardPunch: 12,
+  guardRecovery: 30, guardCooldown: 42, guardReach: 24,
+  droneCharge: 48, droneLock: 12, droneRecovery: 22, droneCooldown: 105,
+  shotSpeed: 480, shotLife: 180, shotRadius: 3,
+} as const;
+
 // Cosmetic event flags emitted per step; renderer reads them, sim never does.
 export const EV_JUMP = 1;
 export const EV_WALLJUMP = 2;
@@ -57,6 +67,8 @@ export const EV_SLIDE = 512;
 export const EV_ATTACK = 1024;
 export const EV_KILL = 2048;
 export const EV_ENEMY_HIT = 4096;
+export const EV_SHOT_BREAK = 8192;
+export const EV_SWITCH = 16384;
 
 export interface Player {
   x: number;
@@ -98,6 +110,9 @@ export interface Enemy {
   facing: number;
   timer: number;
   cooldown: number;
+  aimX: number;
+  aimY: number;
+  arenaId?: number;
 }
 
 export interface EnemyShot {
@@ -126,6 +141,14 @@ export interface SimState {
   boost: number;
   combatX: number;
   combatY: number;
+  switchMask: number;
+  checkpointSwitchMask: number;
+  combatMask: number;
+  checkpointCombatMask: number;
+  zipline: number;
+  zipProgress: number;
+  zipCooldown: number;
+  boss: BossState | null;
 }
 
 function spawnPlayer(tx: number, ty: number): Player {
@@ -175,6 +198,21 @@ function clearSpawnArea(level: Level, x: number, y: number, w: number, h: number
 }
 
 function spawnEnemies(level: Level): Enemy[] {
+  if (level.difficulty !== undefined) {
+    // Authored world encounters are validated in place, not discarded near checkpoints.
+    return level.enemies.flatMap(marker => {
+      const flyer = marker.kind !== "brute";
+      const floor = (flyer ? marker.ty + 4 : marker.ty + 1) * TILE;
+      const x = marker.tx * TILE + 8 - 12;
+      const y = floor - (flyer ? 76 : 26);
+      if (!clearSpawnArea(level, x, y, 24, flyer ? 20 : 26)) return [];
+      const enemy: Enemy = { kind: flyer ? "flyer" : "brute", state: flyer ? "hover" : "patrol", x: x * SUB, y: y * SUB,
+        w: 24, h: flyer ? 20 : 26, minX: (x - 18) * SUB, maxX: (x + 18) * SUB,
+        baseY: flyer ? y * SUB : floor * SUB, facing: -1, timer: 0, cooldown: flyer ? 80 : 0, aimX: 0, aimY: 0,
+        ...(marker.arenaId === undefined ? {} : { arenaId: marker.arenaId }), };
+      return [enemy];
+    });
+  }
   const checkpointXs: number[] = [];
   let goalX = level.width - 1;
   for (let tx = 0; tx < level.width; tx++) {
@@ -235,7 +273,7 @@ function spawnEnemies(level: Level): Enemy[] {
     const candidate = candidates
       .filter((entry) => available.has(entry))
       .filter((entry) => kind === "brute" || entry.canFly)
-      .filter((entry) => Math.abs(entry.run[0]!.ty - markerFloor) <= 2)
+      .filter((entry) => { const first = entry.run[0]; return first && Math.abs(first.ty - markerFloor) <= 2; })
       .sort((a, b) =>
         Math.abs(a.centerTx - marker.tx) - Math.abs(b.centerTx - marker.tx) || b.score - a.score,
       )[0];
@@ -258,7 +296,7 @@ function spawnEnemies(level: Level): Enemy[] {
       const baseY = (floorY - 76) * SUB;
       enemies.push({
         kind: "flyer", state: "hover", x: fx - 12 * SUB, y: baseY, w: 24, h: 20,
-        minX: fx - 24 * SUB, maxX: fx, baseY, facing: -1, timer: enemies.length * 17, cooldown: 80,
+        minX: fx - 24 * SUB, maxX: fx, baseY, facing: -1, timer: enemies.length * 17, cooldown: 80, aimX: fx, aimY: baseY,
       });
       continue;
     }
@@ -267,7 +305,7 @@ function spawnEnemies(level: Level): Enemy[] {
     const maxX = ((last.tx + 1) * TILE - 26) * SUB;
     enemies.push({
       kind: "brute", state: "patrol", x: (centerTx * TILE + TILE / 2 - 12) * SUB, y: (floorY - 26) * SUB,
-      w: 24, h: 26, minX, maxX: Math.max(minX, maxX), baseY: floorY * SUB, facing: -1, timer: 0, cooldown: 0,
+      w: 24, h: 26, minX, maxX: Math.max(minX, maxX), baseY: floorY * SUB, facing: -1, timer: 0, cooldown: 0, aimX: 0, aimY: 0,
     });
   }
   return enemies;
@@ -286,12 +324,20 @@ export function createSim(level: Level): SimState {
     finished: false,
     finishFrame: 0,
     events: 0,
-    enemies: spawnEnemies(level),
+    enemies: spawnEnemies(collisionLevel(level, 0)),
     shots: [],
     kills: 0,
     boost: 0,
     combatX: 0,
     combatY: 0,
+    switchMask: 0,
+    checkpointSwitchMask: 0,
+    combatMask: 0,
+    checkpointCombatMask: 0,
+    zipline: -1,
+    zipProgress: 0,
+    zipCooldown: 0,
+    boss: level.boss ? createBoss(level.boss) : null,
   };
 }
 
@@ -321,7 +367,8 @@ function offset(b: Box, dx: number, dy: number): Box {
   return { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h };
 }
 
-function moveAxis(level: Level, p: Player, axis: "x" | "y"): boolean {
+function moveAxis(level: Level, s: SimState, axis: "x" | "y"): boolean {
+  const p = s.player;
   const v = axis === "x" ? p.vx : p.vy;
   const pos = axis === "x" ? p.x : p.y;
   const target = pos + v;
@@ -343,6 +390,12 @@ function moveAxis(level: Level, p: Player, axis: "x" | "y"): boolean {
         p.vy = 0;
       }
       return true;
+    }
+    if (stageHits(level, test, s.frame)) {
+      if (axis === "x") p.x += d * SUB;
+      else p.y += d * SUB;
+      die(s);
+      return false;
     }
     cur += step;
   }
@@ -402,7 +455,39 @@ function killEnemy(s: SimState, e: Enemy) {
   s.events |= EV_KILL;
 }
 
-function updatePlayerAttack(s: SimState, input: number, pressed: number) {
+export function enemyMuzzle(e: Enemy): { x: number; y: number } {
+  return { x: e.x + (e.w / 2 + e.facing * 10) * SUB, y: e.y + (e.h - 5) * SUB };
+}
+
+/** Telegraph uses full reach; active punch grows out from the shoulder. */
+export function enemyPunchBox(e: Enemy, telegraph = false): Box | null {
+  if (!telegraph && (e.state !== "punch" || e.timer < 1 || e.timer > ENEMY_COMBAT.guardActive)) return null;
+  const b = enemyBox(e);
+  const reach = telegraph ? ENEMY_COMBAT.guardReach : Math.min(ENEMY_COMBAT.guardReach, 8 + e.timer * 4);
+  return { x: e.facing > 0 ? b.x + b.w - 3 : b.x + 3 - reach, y: b.y + 8, w: reach, h: 8 };
+}
+
+/** Pixel-stepped visibility also stops attacks/projectiles passing through terrain. */
+export function enemyLineClear(level: Level, x0: number, y0: number, x1: number, y1: number): boolean {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / SUB));
+  for (let i = 0; i <= steps; i++) {
+    const x = Math.floor((x0 + Math.trunc(dx * i / steps)) / SUB);
+    const y = Math.floor((y0 + Math.trunc(dy * i / steps)) / SUB);
+    if (tileAt(level, Math.floor(x / TILE), Math.floor(y / TILE)) === "#") return false;
+  }
+  return true;
+}
+
+function breakShot(s: SimState, shot: EnemyShot) {
+  shot.life = 0;
+  s.combatX = Math.floor(shot.x / SUB);
+  s.combatY = Math.floor(shot.y / SUB);
+  s.events |= EV_SHOT_BREAK;
+}
+
+function updatePlayerAttack(level: Level, s: SimState, input: number, pressed: number) {
   const p = s.player;
   if (p.attackCooldown > 0) p.attackCooldown--;
   if ((pressed & IN_ATTACK) !== 0 && p.attackCooldown === 0) {
@@ -425,10 +510,12 @@ function updatePlayerAttack(s: SimState, input: number, pressed: number) {
   p.attackTimer++;
   if (p.attackTimer >= 3 && p.attackTimer <= 8 && !p.attackHit) {
     for (const e of s.enemies) if (e.state !== "dead" && attackHitsBox(p, enemyBox(e))) killEnemy(s, e);
-    for (const shot of s.shots) {
-      if (shot.life > 0 && attackHitsBox(p, { x: Math.floor(shot.x / SUB) - 3, y: Math.floor(shot.y / SUB) - 3, w: 6, h: 6 })) shot.life = 0;
-    }
     p.attackHit = true;
+  }
+  if (p.attackTimer >= 3 && p.attackTimer <= 8) {
+    for (const shot of s.shots) {
+      if (shot.life > 0 && attackHitsBox(p, { x: Math.floor(shot.x / SUB) - 3, y: Math.floor(shot.y / SUB) - 3, w: 6, h: 6 }) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
+    }
   }
   if (p.attackTimer >= C.attackFrames) p.attackTimer = 0;
 }
@@ -456,30 +543,33 @@ function updateEnemies(level: Level, s: SimState) {
         const support = { x: supportX, y: nextBox.y + e.h, w: 1, h: 1 };
         if (nextX < e.minX || nextX > e.maxX || solidIn(level, nextBox) || !solidIn(level, support)) e.facing *= -1;
         else e.x = nextX;
-        if (Math.abs(dx) < 48 && Math.abs(dy) < 30 && e.cooldown === 0) {
+        if (Math.abs(dx) < 52 && Math.abs(dy) < 30 && e.cooldown === 0 && enemyLineClear(level, e.x + 12 * SUB, e.y + 12 * SUB, p.x + 5 * SUB, p.y + 9 * SUB)) {
           e.state = "windup";
           e.timer = 0;
           e.facing = dx < 0 ? -1 : 1;
         }
-      } else if (e.state === "windup" && e.timer >= 20) {
-        e.state = "punch";
-        e.timer = 0;
+      } else if (e.state === "windup") {
+        if (e.timer < ENEMY_COMBAT.guardWindup - ENEMY_COMBAT.guardLock) e.facing = dx < 0 ? -1 : 1;
+        if (e.timer >= ENEMY_COMBAT.guardWindup) {
+          e.state = "punch";
+          e.timer = 0;
+        }
       } else if (e.state === "punch") {
-        const punch = { x: e.facing > 0 ? eb.x + e.w : eb.x - 18, y: eb.y + 3, w: 18, h: 14 };
-        if (e.timer <= 7 && overlaps(punch, pb)) {
+        const punch = enemyPunchBox(e);
+        if (punch && overlaps(punch, pb) && enemyLineClear(level, e.x + 12 * SUB, e.y + 12 * SUB, (pb.x + pb.w / 2) * SUB, (punch.y + punch.h / 2) * SUB)) {
           die(s);
           s.events |= EV_ENEMY_HIT;
         }
-        if (e.timer >= 10) {
+        if (e.timer >= ENEMY_COMBAT.guardPunch) {
           e.state = "recover";
           e.timer = 0;
-          e.cooldown = 44;
+          e.cooldown = ENEMY_COMBAT.guardCooldown;
         }
-      } else if (e.state === "recover" && e.timer >= 18) {
+      } else if (e.state === "recover" && e.timer >= ENEMY_COMBAT.guardRecovery) {
         e.state = "patrol";
         e.timer = 0;
       }
-      if (overlaps(eb, pb) && e.state !== "windup" && e.state !== "punch") {
+      if (overlaps(eb, pb) && e.state === "patrol") {
         const alive = s.deadTimer === 0;
         die(s);
         if (alive) s.events |= EV_ENEMY_HIT;
@@ -494,22 +584,34 @@ function updateEnemies(level: Level, s: SimState) {
       e.x = e.minX + offset;
       e.y = e.baseY + (phase < 30 ? phase : phase < 90 ? 60 - phase : phase - 120) * SUB;
       e.facing = dx < 0 ? -1 : 1;
-      if (Math.abs(dx) < 142 && Math.abs(dy) < 96 && e.cooldown === 0) {
+      const muzzle = enemyMuzzle(e);
+      if (Math.abs(dx) < 160 && Math.abs(dy) < 112 && e.cooldown === 0 && enemyLineClear(level, muzzle.x, muzzle.y, p.x + 5 * SUB, p.y + 9 * SUB)) {
         e.state = "charge";
         e.timer = 0;
+        e.aimX = p.x + 5 * SUB;
+        e.aimY = p.y + 9 * SUB;
       }
-    } else if (e.state === "charge" && e.timer >= 42) {
-      const sx = e.x + (e.facing > 0 ? e.w * SUB : 0);
-      const sy = e.y + 9 * SUB;
-      const targetX = p.x + (PW * SUB) / 2;
-      const targetY = p.y + (PH * SUB) / 2;
-      s.shots.push({ x: sx, y: sy, vx: Math.sign(targetX - sx) * 260, vy: Math.max(-145, Math.min(145, Math.trunc((targetY - sy) / 15))), life: 210 });
-      e.state = "throw";
-      e.timer = 0;
-    } else if (e.state === "throw" && e.timer >= 14) {
+    } else if (e.state === "charge") {
+      if (e.timer < ENEMY_COMBAT.droneCharge - ENEMY_COMBAT.droneLock) {
+        e.aimX = p.x + 5 * SUB;
+        e.aimY = p.y + 9 * SUB;
+        e.facing = dx < 0 ? -1 : 1;
+      }
+      if (e.timer >= ENEMY_COMBAT.droneCharge) {
+        const muzzle = enemyMuzzle(e);
+        if (enemyLineClear(level, muzzle.x, muzzle.y, e.aimX, e.aimY)) {
+          const ax = e.aimX - muzzle.x;
+          const ay = e.aimY - muzzle.y;
+          const length = Math.max(1, Math.ceil(Math.sqrt(ax * ax + ay * ay)));
+          s.shots.push({ x: muzzle.x, y: muzzle.y, vx: ax === 0 && ay === 0 ? e.facing * ENEMY_COMBAT.shotSpeed : Math.trunc(ax * ENEMY_COMBAT.shotSpeed / length), vy: Math.trunc(ay * ENEMY_COMBAT.shotSpeed / length), life: ENEMY_COMBAT.shotLife });
+        }
+        e.state = "throw";
+        e.timer = 0;
+      }
+    } else if (e.state === "throw" && e.timer >= ENEMY_COMBAT.droneRecovery) {
       e.state = "hover";
       e.timer = 0;
-      e.cooldown = 120;
+      e.cooldown = ENEMY_COMBAT.droneCooldown;
     }
     if (overlaps(eb, pb) && e.state !== "charge" && e.state !== "throw") {
       const alive = s.deadTimer === 0;
@@ -520,17 +622,61 @@ function updateEnemies(level: Level, s: SimState) {
 
   for (const shot of s.shots) {
     if (shot.life <= 0) continue;
-    shot.x += shot.vx;
-    shot.y += shot.vy;
     shot.life--;
-    const box = { x: Math.floor(shot.x / SUB) - 3, y: Math.floor(shot.y / SUB) - 3, w: 6, h: 6 };
-    if (overlaps(box, pb)) {
-      die(s);
-      s.events |= EV_ENEMY_HIT;
-      shot.life = 0;
-    } else if (solidIn(level, box)) shot.life = 0;
+    const startX = shot.x;
+    const startY = shot.y;
+    const substeps = Math.max(1, Math.ceil(Math.max(Math.abs(shot.vx), Math.abs(shot.vy)) / SUB));
+    for (let i = 1; i <= substeps && shot.life > 0; i++) {
+      shot.x = startX + Math.trunc(shot.vx * i / substeps);
+      shot.y = startY + Math.trunc(shot.vy * i / substeps);
+      const r = ENEMY_COMBAT.shotRadius;
+      const box = { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 };
+      if (solidIn(level, box)) breakShot(s, shot);
+      else if (p.attackTimer >= 3 && p.attackTimer <= 8 && attackHitsBox(p, box) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
+      else if (overlaps(box, pb)) {
+        die(s);
+        s.events |= EV_ENEMY_HIT;
+        shot.life = 0;
+      }
+    }
   }
   s.shots = s.shots.filter((shot) => shot.life > 0);
+}
+
+function rideZipline(level: Level, s: SimState, pressed: number, input: number): boolean {
+  const p = s.player;
+  if (s.zipCooldown > 0) s.zipCooldown--;
+  if (s.zipline >= 0 && (pressed & IN_JUMP)) {
+    s.zipline = -1; s.zipCooldown = 20;
+    p.vy = -C.jumpV; p.bombAvailable = true; p.dashAvailable = true;
+    p.canCut = true; p.coyote = 0; s.events |= EV_JUMP;
+    return false;
+  }
+  const lines = level.mechanics?.ziplines ?? [];
+  if (s.zipline < 0 && s.zipCooldown === 0 && !p.onGround && !(input & IN_DOWN)) {
+    for (const [index, line] of lines.entries()) {
+      const progress = p.x + PW * SUB / 2 - line.x * SUB;
+      if (progress < 0 || progress >= (line.endX - line.x) * SUB) continue;
+      const point = ziplinePoint(line, progress);
+      if (Math.abs(p.y - point.y - 6 * SUB) > 12 * SUB) continue;
+      s.zipline = index; s.zipProgress = progress; p.dashTimer = 0; p.slideTimer = 0;
+      p.crouched = false; p.canCut = false; p.vy = 0; break;
+    }
+  }
+  const line = lines[s.zipline];
+  if (!line) return false;
+  s.zipProgress = Math.min((line.endX - line.x) * SUB, s.zipProgress + line.speed);
+  const point = ziplinePoint(line, s.zipProgress);
+  p.vx = point.x - PW * SUB / 2 - p.x;
+  p.vy = point.y + 6 * SUB - p.y;
+  p.facing = 1; p.onGround = false;
+  const hitX = moveAxis(level, s, "x");
+  const hitY = moveAxis(level, s, "y");
+  p.vx = line.speed;
+  if (hitX || hitY || s.zipProgress >= (line.endX - line.x) * SUB) {
+    s.zipline = -1; s.zipCooldown = 20; p.vy = 0; p.dashAvailable = true; p.bombAvailable = true;
+  }
+  return true;
 }
 
 /** Advance one fixed step. Mutates and returns state. */
@@ -548,19 +694,36 @@ export function step(level: Level, s: SimState, input: number): SimState {
       const facing = s.player.facing;
       s.player = spawnPlayer(s.checkX, s.checkY);
       s.player.facing = facing;
-      s.enemies = spawnEnemies(level);
+      s.switchMask = s.checkpointSwitchMask;
+      s.combatMask = s.checkpointCombatMask;
+      s.zipline = -1; s.zipProgress = 0; s.zipCooldown = 0;
+      s.enemies = spawnEnemies(collisionLevel(level, s.switchMask, s.combatMask));
+      for (const enemy of s.enemies) if (enemy.arenaId !== undefined && (s.combatMask & (1 << enemy.arenaId))) enemy.state = "dead";
       s.shots = [];
       s.boost = 0;
+      if (level.boss && s.boss?.phase !== "defeated") s.boss = createBoss(level.boss);
     }
     return s;
   }
 
   const p = s.player;
+  if (stageHits(level, playerBox(p), s.frame)) { die(s); return s; }
+  if (pressed & (IN_UP | IN_ATTACK)) {
+    const mask = pressStageSwitches(level, playerBox(p), s.switchMask);
+    if (mask !== s.switchMask) {
+      s.switchMask = mask;
+      s.events |= EV_SWITCH;
+    }
+  }
+  level = collisionLevel(level, s.switchMask, s.combatMask);
   const dir = (input & IN_RIGHT ? 1 : 0) - (input & IN_LEFT ? 1 : 0);
   if (dir !== 0) p.facing = dir;
-  updatePlayerAttack(s, input, pressed);
+  updatePlayerAttack(level, s, input, pressed);
 
-  p.jumpBuffer = pressed & IN_JUMP ? C.buffer : Math.max(0, p.jumpBuffer - 1);
+  const detached = s.zipline >= 0 && (pressed & IN_JUMP) !== 0;
+  const riding = rideZipline(level, s, pressed, input);
+  if (!riding) {
+  p.jumpBuffer = detached ? 0 : pressed & IN_JUMP ? C.buffer : Math.max(0, p.jumpBuffer - 1);
   p.onGround = solidIn(level, offset(playerBox(p), 0, 1));
   if (p.onGround) {
     p.coyote = C.coyote;
@@ -659,16 +822,20 @@ export function step(level: Level, s: SimState, input: number): SimState {
   }
 
   const wasGround = p.onGround;
-  moveAxis(level, p, "x");
-  const hitY = moveAxis(level, p, "y");
+  moveAxis(level, s, "x");
+  if (s.deadTimer > 0) return s;
+  const hitY = moveAxis(level, s, "y");
+  if (s.deadTimer > 0) return s;
   if (hitY && !wasGround && solidIn(level, offset(playerBox(p), 0, 1))) s.events |= EV_LAND;
+  }
+  if (s.deadTimer > 0) return s;
 
   const b = playerBox(p);
   if (b.y > level.height * TILE) {
     die(s);
     return s;
   }
-  if (overlapsTile(level, b, "^", true) >= 0) {
+  if (overlapsTile(level, b, "^", true) >= 0 || stageHits(level, b, s.frame)) {
     die(s);
     return s;
   }
@@ -685,23 +852,37 @@ export function step(level: Level, s: SimState, input: number): SimState {
     s.checkpointTile = cp;
     s.checkX = cp % level.width;
     s.checkY = Math.floor(cp / level.width);
+    s.checkpointSwitchMask = s.switchMask;
+    s.checkpointCombatMask = s.combatMask;
     s.events |= EV_CHECKPOINT;
   }
-  if (overlapsTile(level, b, "G", false) >= 0) {
+  const required = (level.mechanics?.switches ?? []).reduce((mask, button) => mask | (1 << button.id), 0);
+  if (level.boss && s.boss) {
+    const result = updateBoss(level.boss, s.boss, p, box => attackHitsBox(p, box));
+    s.events |= result.events;
+    if (result.lethal) { die(s); return s; }
+  }
+  if ((!s.boss || s.boss.phase === "defeated") && overlapsTile(level, b, "G", false) >= 0 && (s.switchMask & required) === required && (level.mechanics?.gates ?? []).every(gate => gateOpen(gate, s.switchMask, s.combatMask))) {
     s.finished = true;
     s.finishFrame = s.frame;
     s.events |= EV_FINISH;
     return s;
   }
   updateEnemies(level, s);
+  for (const gate of level.mechanics?.gates ?? []) {
+    if (gate.arenaId === undefined) continue;
+    const members = s.enemies.filter(enemy => enemy.arenaId === gate.arenaId);
+    if (members.length > 0 && members.every(enemy => enemy.state === "dead")) s.combatMask |= 1 << gate.arenaId;
+  }
   return s;
 }
 
 export function hashState(s: SimState): string {
   const p = s.player;
-  const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}`).join(";");
+  const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}:${e.aimX}:${e.aimY}`).join(";");
   const shots = s.shots.map((shot) => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}`).join(";");
-  return [s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile].join(",");
+  const hash = [s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown].join(",");
+  return s.boss ? `${hash},${hashBoss(s.boss)}` : hash;
 }
 
 /** Number of whole fixed steps to run for an accumulated real-time budget (ms). */

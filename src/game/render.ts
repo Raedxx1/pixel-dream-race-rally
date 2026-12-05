@@ -7,6 +7,11 @@ import {
   EV_DASH,
   EV_DIE,
   EV_ENEMY_HIT,
+  EV_SHOT_BREAK,
+  EV_SWITCH,
+  ENEMY_COMBAT,
+  enemyMuzzle,
+  enemyPunchBox,
   EV_FINISH,
   EV_JUMP,
   EV_KILL,
@@ -19,9 +24,18 @@ import {
   SUB,
   type SimState,
   type Enemy,
+  type EnemyShot,
 } from "./sim";
-import { DEFAULT_SKIN, phaseFor, skinById, type PoseState, type SkinDef, type SkinId } from "./skins";
+import { DEFAULT_SKIN, skinById, type Pose, type SkinDef, type SkinId } from "./skins";
+import { PlayerAnimation } from "./playerAnimation";
 import { getSkinCanvas, getSkinGhost } from "./skinSprites";
+import { getEnemyCanvas } from "./enemySprites";
+import { ENEMY_PALETTE } from "./enemyArt";
+import { drawStage } from "./stageRender";
+import { StageAnimation } from "./stageAnimation";
+import { drawBossArena, drawBossCinematic, drawBossHud } from "./bossRender";
+import type { BossCinematic } from "./bossCinematic";
+import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "./boss";
 
 export const VIEW_W = 480;
 export const VIEW_H = 270;
@@ -152,120 +166,27 @@ interface Theme {
   stars: boolean;
 }
 
-const THEMES: Record<ThemeId, Theme> = {
-  desert: {
-    sky: ["#0d0826", "#3a1752", "#a33a6e", "#ff8a5c"],
-    sun: ["#ffe066", "#ff3d8a"],
-    sunHalo: "#ff6bb0",
-    far: "#3b1d5e",
-    farHi: "#5a2b72",
-    mid: "#2a1546",
-    midHi: "#3d1f5c",
-    near: "#12081f",
-    accent: "#ff4fd8",
-    base: "#2a2140",
-    bricks: ["#3a2d55", "#33284c", "#2e2446"],
-    brickHi: "#43355f",
-    crack: "#1c1630",
-    top: "#e3b878",
-    topHi: "#f6d79c",
-    topShade: "#b8865a",
-    haze: "255,120,140",
-    ember: "255,180,90",
-    plant: "#4fd18b",
-    stars: true,
-  },
-  arcade: {
-    sky: ["#05031a", "#1a0b3d", "#4b1670", "#ff3d9a"],
-    sun: ["#7cf2ff", "#ff4fd8"],
-    sunHalo: "#5ad8ff",
-    far: "#1c0f3f",
-    farHi: "#3a2080",
-    mid: "#130a2e",
-    midHi: "#22134d",
-    near: "#07041a",
-    accent: "#39ffb0",
-    base: "#17173a",
-    bricks: ["#26265a", "#212150", "#1c1c47"],
-    brickHi: "#34347a",
-    crack: "#0e0e2a",
-    top: "#39ffb0",
-    topHi: "#c4ffe9",
-    topShade: "#1f9e74",
-    haze: "255,60,160",
-    ember: "120,240,255",
-    plant: "#ff4fd8",
-    stars: true,
-  },
-  forest: {
-    sky: ["#04120d", "#0f3a2a", "#3d7a3a", "#f2c45a"],
-    sun: ["#fff2a8", "#f2a93a"],
-    sunHalo: "#ffe28a",
-    far: "#14402e",
-    farHi: "#1f5a3e",
-    mid: "#0c2c20",
-    midHi: "#154030",
-    near: "#05170f",
-    accent: "#ffd84a",
-    base: "#2b2016",
-    bricks: ["#3d2d1d", "#36281a", "#302317"],
-    brickHi: "#4d3a27",
-    crack: "#1a120a",
-    top: "#5fcf4a",
-    topHi: "#b2f585",
-    topShade: "#2f7a2a",
-    haze: "240,220,120",
-    ember: "220,255,120",
-    plant: "#ff7ab0",
-    stars: false,
-  },
-  factory: {
-    sky: ["#09090d", "#1e181d", "#4a1f1f", "#ff5a2a"],
-    sun: ["#ffb347", "#ff3d3d"],
-    sunHalo: "#ff6a3d",
-    far: "#241c20",
-    farHi: "#3a2a2a",
-    mid: "#18131a",
-    midHi: "#2a2228",
-    near: "#0b090d",
-    accent: "#ff3d3d",
-    base: "#23252b",
-    bricks: ["#34373e", "#2f3239", "#2a2c33"],
-    brickHi: "#474b55",
-    crack: "#15161a",
-    top: "#ffb020",
-    topHi: "#ffe08a",
-    topShade: "#2a2c33",
-    haze: "255,90,40",
-    ember: "255,140,60",
-    plant: "#ff3d3d",
-    stars: false,
-  },
-  sky: {
-    sky: ["#2f7fd9", "#5eaaf5", "#a9d8ff", "#fff3c4"],
-    sun: ["#ffffff", "#fff07a"],
-    sunHalo: "#ffffff",
-    far: "#8cc4f5",
-    farHi: "#b5dcff",
-    mid: "#d6ecff",
-    midHi: "#ffffff",
-    near: "#ffffff",
-    accent: "#ffe066",
-    base: "#4a5878",
-    bricks: ["#5d6e92", "#57688b", "#516184"],
-    brickHi: "#7a8db5",
-    crack: "#3a4662",
-    top: "#7be36b",
-    topHi: "#d0ffa8",
-    topShade: "#3e9a3a",
-    haze: "255,255,255",
-    ember: "255,255,255",
-    plant: "#ffffff",
-    stars: false,
-  },
-};
+const THEMES = new Map<ThemeId, Theme>();
 
-function buildTiles(T: Theme) {
+function worldTheme(id: ThemeId): Theme {
+  const prior = THEMES.get(id);
+  if (prior) return prior;
+  const css = getComputedStyle(document.documentElement);
+  const color = (role: string) => css.getPropertyValue(`--world-${id}-${role}`).trim() || "transparent";
+  const theme: Theme = {
+    sky: [color("void"), color("sky"), color("horizon"), color("sky")],
+    sun: [color("light"), color("glow")], sunHalo: color("glow"),
+    far: color("far"), farHi: color("stone"), mid: color("stone"), midHi: color("edge"),
+    near: color("void"), accent: color("glow"), base: color("deep"),
+    bricks: [color("stone"), color("deep"), color("far")], brickHi: color("edge"),
+    crack: color("void"), top: color("edge"), topHi: color("light"), topShade: color("deep"),
+    haze: color("horizon"), ember: color("glow"), plant: color("growth"), stars: id === "desert" || id === "sky",
+  };
+  THEMES.set(id, theme);
+  return theme;
+}
+
+function buildTiles(T: Theme, id: ThemeId) {
   const top: HTMLCanvasElement[] = [];
   const inner: HTMLCanvasElement[] = [];
   for (let v = 0; v < 4; v++) {
@@ -273,17 +194,30 @@ function buildTiles(T: Theme) {
       const [c, g] = makeCanvas(TILE, TILE);
       g.fillStyle = T.base;
       g.fillRect(0, 0, TILE, TILE);
-      for (let row = 0; row < 4; row++) {
-        const off = row % 2 === 0 ? 0 : 4;
-        for (let col = -1; col < 3; col++) {
-          const bx = col * 8 + off;
-          const by = row * 4;
-          const shade = hash(v * 7 + col, row + (isTop ? 11 : 3));
-          g.fillStyle = T.bricks[shade > 0.66 ? 0 : shade > 0.33 ? 1 : 2];
-          g.fillRect(bx + 1, by + 1, 7, 3);
-          g.fillStyle = T.brickHi;
-          g.fillRect(bx + 1, by + 1, 7, 1);
+      if (id === "desert") {
+        for (let row = 0; row < 3; row++) {
+          g.fillStyle = T.bricks[row] ?? T.base; g.fillRect(1, row * 6 + 1, 14, 4);
+          g.fillStyle = T.brickHi; g.fillRect(2, row * 6 + 1, 12, 1);
         }
+      } else if (id === "arcade") {
+        g.fillStyle = T.bricks[0]; g.fillRect(1, 1, 14, 14);
+        g.strokeStyle = T.brickHi; g.strokeRect(2.5, 2.5, 11, 11);
+        g.fillStyle = T.accent; g.fillRect(3, 4 + v, 5, 1); g.fillRect(7, 4 + v, 1, 6);
+        g.fillStyle = T.topHi; g.fillRect(10, 10, 2, 2);
+      } else if (id === "forest") {
+        for (let x = 1; x < 16; x += 4) {
+          g.fillStyle = T.bricks[(x + v) % 3] ?? T.base; g.fillRect(x, 1, 3, 15);
+          g.fillStyle = T.brickHi; g.fillRect(x, (x + v) % 7, 1, 8);
+        }
+        g.fillStyle = T.plant; g.fillRect(3 + v, 1, 2, 5);
+      } else if (id === "factory") {
+        g.fillStyle = T.bricks[0]; g.fillRect(1, 1, 14, 14);
+        g.fillStyle = T.brickHi; g.fillRect(2, 2, 12, 1);
+        g.fillStyle = T.crack; for (let y = 5; y < 14; y += 3) g.fillRect(4, y, 8, 1);
+        g.fillStyle = T.topHi; for (const x of [2, 13]) for (const y of [2, 13]) g.fillRect(x, y, 1, 1);
+      } else {
+        g.fillStyle = T.bricks[0]; g.beginPath(); g.moveTo(1, 1); g.lineTo(15, 1); g.lineTo(15, 15); g.lineTo(8, 12); g.lineTo(1, 15); g.fill();
+        g.strokeStyle = T.brickHi; g.beginPath(); g.moveTo(8, 3); g.lineTo(3, 9); g.lineTo(8, 12); g.lineTo(13, 9); g.closePath(); g.stroke();
       }
       if (hash(v, 99) > 0.5) {
         g.fillStyle = T.crack;
@@ -297,8 +231,8 @@ function buildTiles(T: Theme) {
         g.fillRect(0, 0, TILE, 1);
         g.fillStyle = T.topShade;
         for (let x = 0; x < TILE; x++) if (hash(x, v + 40) > 0.45) g.fillRect(x, 4, 1, 1 + Math.floor(hash(x, v) * 2));
-        if (T === THEMES.factory) {
-          g.fillStyle = "#1a1a1a";
+        if (T === worldTheme("factory")) {
+          g.fillStyle = T.crack;
           for (let x = -4; x < TILE; x += 6) g.fillRect(x + v, 1, 3, 3);
         }
         g.fillStyle = T.accent;
@@ -376,7 +310,7 @@ function buildBackdrop(id: ThemeId, T: Theme): HTMLCanvasElement[] {
         for (let wy = H - h + 6; wy < H - 6; wy += 7)
           for (let wx = x + 5; wx < x + w - 4; wx += 6)
             if (hash(wx, wy) > 0.55) {
-              g.fillStyle = hash(wy, wx) > 0.5 ? "#ff4fd8" : "#39ffb0";
+              g.fillStyle = hash(wy, wx) > 0.5 ? T.accent : T.plant;
               g.fillRect(wx, wy, 3, 3);
             }
         if (hash(x, 9) > 0.6) {
@@ -411,13 +345,13 @@ function buildBackdrop(id: ThemeId, T: Theme): HTMLCanvasElement[] {
         g.fillRect(x + 36, H - h - 30, 10, 30);
         g.fillStyle = T.midHi;
         g.fillRect(x + 10, H - h - 50, 3, 50);
-        g.fillStyle = "#ffb020";
+        g.fillStyle = T.accent;
         for (let k = 0; k < 4; k++) g.fillRect(x + 10, H - h - 46 + k * 4, 12, 1);
-        g.fillStyle = "#ff3d3d";
+        g.fillStyle = T.topHi;
         g.fillRect(x + 14, H - h - 54, 4, 3);
         for (let wx = x + 6; wx < x + 56; wx += 10)
           if (hash(wx, x) > 0.4) {
-            g.fillStyle = "#ffb347";
+            g.fillStyle = T.topHi;
             g.fillRect(wx, H - h + 14, 5, 6);
           }
       }
@@ -429,15 +363,30 @@ function buildBackdrop(id: ThemeId, T: Theme): HTMLCanvasElement[] {
         [560, 140, 90],
         [800, 100, 60],
       ] as const) {
-        g.fillStyle = "#7a8db5";
+        g.fillStyle = T.midHi;
         g.beginPath();
         g.moveTo(ix, iy);
         g.lineTo(ix + iw, iy);
         g.lineTo(ix + iw / 2, iy + iw * 0.6);
         g.fill();
-        g.fillStyle = "#7be36b";
+        g.fillStyle = T.topHi;
         g.fillRect(ix, iy - 3, iw, 4);
       }
+    }
+    // Pointed arches, broken buttresses and hanging lamps; all cached with the scenery.
+    if (id === "desert") for (let x = 18; x < W; x += 148) {
+      const roof = 74 + Math.floor(hash(x, 87) * 38);
+      g.fillStyle = T.far;
+      g.fillRect(x, roof + 24, 9, H - roof);
+      g.fillRect(x + 90, roof + 24, 9, H - roof);
+      g.strokeStyle = T.midHi; g.lineWidth = 6;
+      g.beginPath(); g.moveTo(x + 5, H); g.lineTo(x + 5, roof + 40);
+      g.quadraticCurveTo(x + 5, roof + 13, x + 49, roof - 8);
+      g.quadraticCurveTo(x + 95, roof + 13, x + 95, roof + 40); g.lineTo(x + 95, H); g.stroke();
+      g.lineWidth = 1; g.strokeStyle = T.accent;
+      g.beginPath(); g.moveTo(x + 49, roof); g.lineTo(x + 49, roof + 33); g.stroke();
+      g.fillStyle = T.topHi; g.fillRect(x + 47, roof + 32, 5, 7);
+      g.fillStyle = T.midHi; g.fillRect(x - 3, roof + 39, 16, 4); g.fillRect(x + 87, roof + 39, 16, 4);
     }
     layers.push(c);
   }
@@ -461,7 +410,7 @@ function buildBackdrop(id: ThemeId, T: Theme): HTMLCanvasElement[] {
     } else if (id === "arcade") {
       for (let x = 20; x < W; x += 160) {
         g.fillRect(x, H - 110, 3, 110);
-        g.fillStyle = "#ff4fd8";
+        g.fillStyle = T.accent;
         g.fillRect(x - 10, H - 112, 24, 2);
         g.fillStyle = T.near;
       }
@@ -502,6 +451,8 @@ interface ThemeAssets {
 }
 
 export class Renderer {
+  viewWidth = VIEW_W;
+  viewHeight = VIEW_H;
   particles: Particle[] = [];
   rings: Ring[] = [];
   camX = 0;
@@ -514,7 +465,10 @@ export class Renderer {
   tilt = 0;
   springAnim = 0;
   wasGround = true;
-  trail: { x: number; y: number; life: number; facing: number; crouched: boolean }[] = [];
+  trail: { x: number; y: number; life: number; facing: number; pose: Pose }[] = [];
+  animation = new PlayerAnimation();
+  stageAnimation = new StageAnimation();
+  reducedMotion = false;
   stars: { x: number; y: number; s: number; p: number }[] = [];
   embers: { x: number; y: number; v: number; p: number }[] = [];
   assets: {
@@ -522,9 +476,9 @@ export class Renderer {
     ghost: HTMLCanvasElement;
     vignette: HTMLCanvasElement;
   } | null = null;
-  enemySprites: { drone: HTMLImageElement[]; guard: HTMLImageElement[] } | null = null;
   themes = new Map<ThemeId, ThemeAssets>();
   skin: SkinDef;
+  cinematic: BossCinematic | null = null;
 
   constructor(skinId: SkinId = DEFAULT_SKIN) {
     this.skin = skinById(skinId);
@@ -542,13 +496,6 @@ export class Renderer {
       ghost: buildDream("#ff8a3d"),
       vignette: vig,
     };
-    const loadFrames = (prefix: string, count: number) =>
-      Array.from({ length: count }, (_, i) => {
-        const frame = new Image();
-        frame.src = `/assets/enemies/${prefix}-${i + 1}.png`;
-        return frame;
-      });
-    this.enemySprites = { drone: loadFrames("drone", 4), guard: loadFrames("turret", 6) };
     for (let i = 0; i < 70; i++) this.stars.push({ x: Math.random() * VIEW_W, y: Math.random() * 130, s: Math.random() < 0.15 ? 2 : 1, p: Math.random() * 6 });
     for (let i = 0; i < 26; i++) this.embers.push({ x: Math.random() * VIEW_W, y: Math.random() * VIEW_H, v: 0.15 + Math.random() * 0.35, p: Math.random() * 6 });
   }
@@ -574,11 +521,38 @@ export class Renderer {
   }
 
   onEvents(s: SimState, reducedMotion: boolean) {
+    this.reducedMotion = reducedMotion;
+    this.animation.sample(s);
     const p = s.player;
     const cx = p.x / SUB + PW / 2;
     const fy = p.y / SUB + PH;
     const fx = this.skin.fx;
     const dust = fx.dust;
+    if (s.boss && s.events & EV_BOSS_HIT) {
+      this.burst(s.boss.x / SUB, s.boss.y / SUB + 30, 12, [fx.accent, ENEMY_PALETTE.shine], 2.5, 2, .04, true);
+      if (!reducedMotion) this.shake = 3;
+    }
+    if (s.events & EV_BOSS_HURT) this.burst(cx, fy - 9, 15, [ENEMY_PALETTE.redHi, ENEMY_PALETTE.shine], 2, 2, .06);
+    if (s.boss && s.events & EV_BOSS_DEFEAT) {
+      this.burst(s.boss.x / SUB, s.boss.y / SUB + 30, 70, [ENEMY_PALETTE.amber, ENEMY_PALETTE.teal, ENEMY_PALETTE.shine], 4, 2, .04, true);
+    }
+    if (s.events & EV_SWITCH) {
+      this.burst(cx, fy - 9, 16, [ENEMY_PALETTE.teal, ENEMY_PALETTE.shine, ENEMY_PALETTE.amber], 1.8, 1, 0.02, true);
+      this.rings.push({ x: cx, y: fy - 9, r: 2, max: 20, color: ENEMY_PALETTE.teal });
+    }
+    if (s.events & EV_SHOT_BREAK) {
+      this.burst(s.combatX, s.combatY, 10, [ENEMY_PALETTE.teal, ENEMY_PALETTE.shine, ENEMY_PALETTE.amber], 1.8, 1, 0.02, true);
+      this.rings.push({ x: s.combatX, y: s.combatY, r: 2, max: 12, color: ENEMY_PALETTE.teal });
+    }
+    for (const enemy of s.enemies) {
+      if (enemy.state === "punch" && enemy.timer === 1) {
+        this.burst(enemy.x / SUB + enemy.w / 2, (enemy.y + enemy.h * SUB) / SUB, 5, [ENEMY_PALETTE.steel, ENEMY_PALETTE.amber], 1, 1, 0.04);
+      }
+      if (enemy.state === "throw" && enemy.timer === 0) {
+        const muzzle = enemyMuzzle(enemy);
+        this.burst(muzzle.x / SUB, muzzle.y / SUB, 8, [ENEMY_PALETTE.teal, ENEMY_PALETTE.white], 1.5, 1, 0, true);
+      }
+    }
     if (s.events & EV_ATTACK) {
       this.burst(cx + p.facing * 8, fy - 9, 8, [fx.accent, "#ffffff", ...fx.dash], 1.7, 2, 0, true);
     }
@@ -645,13 +619,15 @@ export class Renderer {
   }
 
   draw(ctx: CanvasRenderingContext2D, level: Level, s: SimState) {
+    const VIEW_W = this.viewWidth;
+    const VIEW_H = this.viewHeight;
     if (!this.assets) this.init();
     const A0 = this.assets;
     if (!A0) return;
-    const T = THEMES[level.theme];
+    const T = worldTheme(level.theme);
     let TA = this.themes.get(level.theme);
     if (!TA) {
-      TA = { tiles: buildTiles(T), back: buildBackdrop(level.theme, T) };
+      TA = { tiles: buildTiles(T, level.theme), back: buildBackdrop(level.theme, T) };
       this.themes.set(level.theme, TA);
     }
     const A = { ...A0, ...TA };
@@ -663,8 +639,14 @@ export class Renderer {
     const py = p.y / SUB;
     const skin = this.skin;
     const isDream = !skin.paint;
-    const skinGhost = isDream ? null : getSkinGhost(skin);
-    if (p.dashTimer > 0 && t % 2 === 0) this.trail.push({ x: px, y: py, life: 12, facing: p.facing, crouched: p.crouched });
+    const pose = this.animation.sample(s);
+    if (p.dashTimer > 0 && t % 2 === 0) this.trail.push({ x: px, y: py, life: 12, facing: p.facing, pose });
+    if (s.deadTimer === 0 && t % 4 === 0 && pose.st === "wallslide") {
+      this.burst(px + PW / 2 + p.wallDir * 7, py + 9, 2, skin.fx.dust, 0.6, 1, 0.08);
+    }
+    if (s.deadTimer === 0 && t % 3 === 0 && (pose.st === "slide" || pose.st === "brake")) {
+      this.burst(px + PW / 2 - p.facing * 6, py + PH, 2, skin.fx.dust, 0.9, 1, 0.04);
+    }
 
     // spark from fuse while running
     if (isDream && s.deadTimer === 0 && t % 3 === 0) {
@@ -692,12 +674,14 @@ export class Renderer {
     if (p.onGround && Math.abs(p.vx) > 400 && t % 6 === 0) this.burst(px + PW / 2, py + PH, 1, ["#e3b878"], 0.6, 2, -0.01);
 
     // camera
-    const targetX = px + PW / 2 - VIEW_W / 2 + p.facing * 36;
-    const targetY = py - VIEW_H / 2 + 10;
+    const inBossArena = level.boss && s.boss && s.boss.phase !== "dormant";
+    const targetX = inBossArena && level.boss ? (level.boss.left + level.boss.right) / 2 - VIEW_W / 2 : px + PW / 2 - VIEW_W / 2 + p.facing * 36;
+    const targetY = inBossArena && level.boss ? level.boss.floor - VIEW_H + 30 : py - VIEW_H / 2 + 10;
     this.camX += (targetX - this.camX) * 0.1;
     this.camY += (targetY - this.camY) * 0.1;
-    this.camX = Math.max(0, Math.min(level.width * TILE - VIEW_W, this.camX));
-    this.camY = Math.max(-40, Math.min(level.height * TILE - VIEW_H + 14, this.camY));
+    this.camX = Math.max(Math.min(0, (level.width * TILE - VIEW_W) / 2), Math.min(level.width * TILE - VIEW_W, this.camX));
+    // Tall screens keep the route above the overlaid touch controls, not at the bottom edge.
+    this.camY = Math.max(Math.min(-40, level.height * TILE - VIEW_H * 0.7), Math.min(level.height * TILE - VIEW_H + 14, this.camY));
     let sx = 0;
     let sy = 0;
     if (this.shake > 0) {
@@ -722,25 +706,40 @@ export class Renderer {
       ctx.fillStyle = `rgba(255,240,220,${a})`;
       ctx.fillRect(Math.round((st.x - cx * 0.03 + VIEW_W * 4) % VIEW_W), st.y, st.s, st.s);
     }
-    // synthwave sun
+    // Each skyline has its own landmark, not the same moon over recolored scenery.
     const sunX = 330 - cx * 0.04;
     const sunY = 140 - cy * 0.05;
     const sg = ctx.createLinearGradient(0, sunY - 50, 0, sunY + 50);
     sg.addColorStop(0, T.sun[0]);
     sg.addColorStop(1, T.sun[1]);
     ctx.save();
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.12;
     ctx.fillStyle = T.sunHalo;
     ctx.beginPath();
-    ctx.arc(sunX, sunY, 64, 0, Math.PI * 2);
+    ctx.arc(sunX, sunY, 39, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 48, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = T.sky[2];
-    if (level.theme !== "sky") for (let i = 0; i < 6; i++) ctx.fillRect(sunX - 50, sunY + 6 + i * 7, 100, 1 + Math.floor(i / 2));
+    if (level.theme === "desert") {
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sunX, sunY, 31, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = T.sky[1]; ctx.beginPath(); ctx.arc(sunX + 12, sunY - 7, 27, 0, Math.PI * 2); ctx.fill();
+    } else if (level.theme === "arcade") {
+      ctx.strokeStyle = T.accent; ctx.lineWidth = 2;
+      ctx.strokeRect(sunX - 28, sunY - 35, 56, 56);
+      ctx.strokeRect(sunX - 21, sunY - 28, 42, 42);
+      ctx.fillStyle = T.plant; for (let i = 0; i < 5; i++) ctx.fillRect(sunX - 15 + i * 7, sunY - 17, 3, 20 - i * 3);
+    } else if (level.theme === "forest") {
+      ctx.strokeStyle = T.plant; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(sunX - 55, 0); ctx.bezierCurveTo(sunX - 20, 60, sunX - 55, 100, sunX, 135); ctx.stroke();
+      ctx.fillStyle = T.plant; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.ellipse(sunX - 38 + i * 4, 45 + i * 18, 14, 5, -0.8, 0, Math.PI * 2); ctx.fill(); }
+    } else if (level.theme === "factory") {
+      ctx.strokeStyle = T.accent; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(sunX, sunY, 32, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = T.topHi; for (let i = 0; i < 6; i++) ctx.fillRect(sunX - 23, sunY - 20 + i * 8, 46, 2);
+    } else {
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sunX, sunY - 35, 24, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = T.topHi; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(sunX - 65, sunY + 15); ctx.lineTo(sunX - 45, sunY - 18); ctx.lineTo(sunX - 25, sunY + 15); ctx.lineTo(sunX - 45, sunY + 36); ctx.closePath(); ctx.stroke();
+    }
     ctx.restore();
 
     // parallax layers
@@ -749,15 +748,18 @@ export class Renderer {
       const f = factors[i] ?? 0.3;
       const off = -((cx * f) % layer.width);
       const oy = Math.round(-cy * f * 0.3);
-      ctx.drawImage(layer, Math.round(off), oy);
-      ctx.drawImage(layer, Math.round(off) + layer.width, oy);
+      for (let x = off - layer.width; x < VIEW_W; x += layer.width) {
+        ctx.drawImage(layer, Math.round(x), oy + VIEW_H - 270);
+      }
     });
     // haze
     const haze = ctx.createLinearGradient(0, VIEW_H * 0.55, 0, VIEW_H);
-    haze.addColorStop(0, `rgba(${T.haze},0)`);
-    haze.addColorStop(1, `rgba(${T.haze},0.18)`);
+    haze.addColorStop(0, "transparent");
+    haze.addColorStop(1, T.haze);
+    ctx.globalAlpha = 0.15;
     ctx.fillStyle = haze;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.globalAlpha = 1;
 
     ctx.save();
     ctx.translate(-cx, -cy);
@@ -876,9 +878,13 @@ export class Renderer {
         }
       }
 
+    this.stageAnimation.sample(level, s.frame, s.switchMask, s.combatMask);
+    drawStage(ctx, level, s.frame, s.switchMask, px + PW / 2, py + PH / 2, cx, this.stageAnimation, this.reducedMotion, s.combatMask, (level.mechanics?.gates ?? []).filter(g => g.arenaId !== undefined).map(g => s.enemies.filter(e => e.arenaId === g.arenaId && e.state !== "dead").length), s.zipline, VIEW_W);
+    if (level.boss && s.boss) drawBossArena(ctx, level.boss, s.boss, this.reducedMotion ? s.frame : t);
+
     // Enemies and their shots are part of the deterministic simulation.
-    for (const enemy of s.enemies) drawEnemy(ctx, enemy, t, this.enemySprites);
-    for (const shot of s.shots) drawEnemyShot(ctx, shot.x / SUB, shot.y / SUB, t);
+    for (const enemy of s.enemies) drawEnemy(ctx, enemy, t);
+    for (const shot of s.shots) drawEnemyShot(ctx, shot, t);
 
     // signs
     ctx.font = "bold 9px Cairo, sans-serif";
@@ -903,7 +909,7 @@ export class Renderer {
     // dash afterimages
     for (const tr of this.trail) {
       ctx.globalAlpha = (tr.life / 12) * 0.6;
-      drawSprite(ctx, skinGhost ?? A.ghost, tr.x, tr.y, tr.facing, 1, tr.crouched ? 0.7 : 1, 0);
+      drawSprite(ctx, getSkinGhost(skin, tr.pose) ?? A.ghost, tr.x, tr.y, tr.facing, 1, 1, 0);
       tr.life -= 1;
     }
     ctx.globalAlpha = 1;
@@ -912,25 +918,24 @@ export class Renderer {
     // squash & stretch easing
     this.sx += (1 - this.sx) * 0.2;
     this.sy += (1 - this.sy) * 0.2;
-    const targetTilt = p.dashTimer > 0 ? p.facing * 0.25 : p.onGround ? 0 : Math.max(-0.2, Math.min(0.2, p.vx / 4000));
+    const targetTilt = pose.st === "slide" || pose.st === "wallslide" ? 0 : pose.st === "walljump" ? -p.facing * 0.16 : p.dashTimer > 0 ? p.facing * 0.25 : p.onGround ? 0 : Math.max(-0.2, Math.min(0.2, p.vx / 4000));
     this.tilt += (targetTilt - this.tilt) * 0.25;
     if (this.springAnim > 0) this.springAnim -= 1;
 
     if (s.deadTimer === 0 && !isDream) {
-      const moving = p.onGround && Math.abs(p.vx) > 100;
-      const st: PoseState = p.attackTimer > 0 ? "attack" : p.dashTimer > 0 ? "dash" : !p.onGround ? "air" : moving ? "run" : "idle";
-      const sprite = getSkinCanvas(skin, { st, ph: phaseFor(st, t, p.vy) });
-      const crouchK = p.crouched ? 0.62 : 1;
+      const sprite = getSkinCanvas(skin, pose);
+      const crouchK = 1;
       ctx.fillStyle = "rgba(0,0,0,0.3)";
       ctx.beginPath();
       ctx.ellipse(px + PW / 2, py + PH + 0.5, 7, 1.5, 0, 0, Math.PI * 2);
       ctx.fill();
       if (sprite) {
-        drawSprite(ctx, sprite, px, py, p.facing, this.sx, this.sy * crouchK, this.tilt);
+        drawSprite(ctx, sprite, px, py, pose.st === "wallslide" ? p.wallDir : p.facing, this.sx, this.sy * crouchK, this.tilt);
         if (p.attackTimer > 0) drawAttack(ctx, p.x / SUB, p.y / SUB, p.attackDirX, p.attackDirY, p.attackTimer, skin.fx.accent);
         // Double-jump indicator: bright while available, grey once spent.
         const sparkX = px + PW / 2;
-        const sparkY = py + PH - 1 - (sprite.height - 2) * this.sy * crouchK - 3;
+        const top = pose.st === "slide" ? 11 : pose.st === "crouch" ? 17 : sprite.height - 2;
+        const sparkY = py + PH - 1 - top * this.sy - 3;
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         const sr = p.bombAvailable ? 3 + Math.sin(t / 3) : 1.5;
@@ -1037,12 +1042,19 @@ export class Renderer {
         e.y = VIEW_H + 4;
         e.x = Math.random() * VIEW_W;
       }
-      ctx.fillStyle = `rgba(${T.ember},${0.25 + 0.25 * Math.sin(t / 15 + e.p)})`;
+      ctx.globalAlpha = 0.25 + 0.25 * Math.sin(t / 15 + e.p);
+      ctx.fillStyle = T.ember;
       ctx.fillRect(Math.round((e.x - cx * 0.6 + VIEW_W * 8) % VIEW_W), Math.round(e.y), 1, 1);
     }
+    ctx.globalAlpha = 1;
     ctx.restore();
 
-    ctx.drawImage(A.vignette, 0, 0);
+    ctx.drawImage(A.vignette, 0, 0, VIEW_W, VIEW_H);
+    if (s.boss && !this.cinematic) {
+      ctx.save(); ctx.translate((VIEW_W - 480) / 2, 0);
+      drawBossHud(ctx, s.boss); ctx.restore();
+    }
+    if (this.cinematic && s.boss) drawBossCinematic(ctx, this.cinematic, s.boss, this.skin.id, A.dream, this.reducedMotion, VIEW_W, VIEW_H);
     if (this.flash > 0) {
       ctx.fillStyle = `rgba(255,240,200,${this.flash})`;
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1052,133 +1064,89 @@ export class Renderer {
   }
 }
 
-function drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, t: number, sprites: Renderer["enemySprites"]) {
-  const x = Math.round(e.x / SUB);
-  const y = Math.round(e.y / SUB);
-  const frames = e.kind === "brute" ? sprites?.guard : sprites?.drone;
-  const frameIndex = e.kind === "brute"
-    ? e.state === "windup" ? 0 : e.state === "punch" ? 4 : e.state === "recover" ? 5 : Math.floor(t / 10) % 4
-    : e.state === "charge" ? 3 : e.state === "throw" ? 2 : Math.floor(t / 12) % 4;
-  const image = frames?.[frameIndex];
-  if (image?.complete && image.naturalWidth > 0) {
-    if (e.state === "dead" && e.timer <= 0) return;
-    const drawH = e.kind === "brute" ? 38 : 34;
-    const drawW = (image.naturalWidth / image.naturalHeight) * drawH;
-    const centerX = x + e.w / 2;
-    const destY = e.kind === "brute" ? y + e.h - drawH : y + e.h / 2 - drawH / 2;
-    ctx.save();
-    if (e.state === "dead") ctx.globalAlpha = e.timer / 24;
-    ctx.drawImage(image, Math.round(centerX - drawW / 2), destY, drawW, drawH);
-    if (e.kind === "brute" && e.state === "windup") {
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = "rgba(255,224,102,.8)";
-      ctx.fillRect(Math.round(centerX - 3), destY + 3, 6, 3);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.round(centerX - 1), destY + 3, 2, 2);
+function drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, t: number) {
+  if (e.state === "dead" && e.timer <= 0) return;
+  const x = Math.round(e.x / SUB + e.w / 2);
+  const bottom = Math.round(e.y / SUB + e.h);
+  const duration = e.state === "windup" ? ENEMY_COMBAT.guardWindup : e.state === "punch" ? ENEMY_COMBAT.guardActive : e.state === "recover" ? ENEMY_COMBAT.guardRecovery : e.state === "charge" ? ENEMY_COMBAT.droneCharge : e.state === "throw" ? ENEMY_COMBAT.droneRecovery : 0;
+  const phase = duration ? Math.min(7, Math.floor(e.timer * 8 / duration)) : Math.floor((t + Math.round(e.minX / SUB)) / 5) % 8;
+  const state = e.state === "dead" ? (e.kind === "brute" ? "recover" : "hover") : e.state;
+  const sprite = getEnemyCanvas(e.kind, state, phase);
+  ctx.save();
+  if (e.state === "dead") ctx.globalAlpha = Math.max(0, e.timer / 24);
+  if (e.state === "windup") {
+    const box = enemyPunchBox(e, true);
+    if (box) {
+      const locked = e.timer >= ENEMY_COMBAT.guardWindup - ENEMY_COMBAT.guardLock;
+      ctx.fillStyle = ENEMY_PALETTE.warning;
+      ctx.fillRect(box.x, box.y, box.w, box.h);
+      ctx.strokeStyle = locked ? ENEMY_PALETTE.redHi : ENEMY_PALETTE.amber;
+      ctx.lineWidth = 1;
+      ctx.setLineDash(locked ? [] : [2, 2]);
+      ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
+      ctx.setLineDash([]);
+      ctx.fillStyle = ENEMY_PALETTE.amber;
+      ctx.fillRect(x - 6, bottom - 39, Math.max(1, Math.floor(12 * e.timer / ENEMY_COMBAT.guardWindup)), 2);
     }
-    if (e.kind === "brute" && e.state === "punch") {
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = "rgba(255,224,102,.35)";
-      ctx.fillRect(Math.round(centerX + e.facing * 8 - 7), destY + 16, 14, 10);
-      ctx.fillStyle = "#ffe066";
-      ctx.fillRect(Math.round(centerX + e.facing * 14 - 3), destY + 18, 6, 5);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.round(centerX + e.facing * 17 - 1), destY + 19, 3, 2);
-    }
-    if (e.kind === "flyer" && e.state === "charge") {
-      ctx.globalCompositeOperation = "lighter";
-      ctx.fillStyle = "rgba(124,242,255,.45)";
-      ctx.fillRect(Math.round(centerX - 6), destY + drawH - 8, 12, 8);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(Math.round(centerX - 2), destY + drawH - 5, 4, 3);
-    }
-    ctx.restore();
-    return;
   }
-  if (e.state === "dead") {
-    if (e.timer <= 0) return;
-    ctx.save();
-    ctx.globalAlpha = e.timer / 24;
+  if (e.state === "punch") {
+    const box = enemyPunchBox(e);
+    if (box) {
+      ctx.fillStyle = ENEMY_PALETTE.strike;
+      ctx.fillRect(box.x, box.y, box.w, box.h);
+      ctx.strokeStyle = ENEMY_PALETTE.white;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(box.x, box.y + 2); ctx.lineTo(box.x + box.w, box.y + 2);
+      ctx.stroke();
+    }
+  }
+  if (e.state === "charge") {
+    const muzzle = enemyMuzzle(e);
+    const locked = e.timer >= ENEMY_COMBAT.droneCharge - ENEMY_COMBAT.droneLock;
+    const tx = e.aimX / SUB;
+    const ty = e.aimY / SUB;
+    ctx.strokeStyle = locked ? ENEMY_PALETTE.redHi : ENEMY_PALETTE.teal;
+    ctx.lineWidth = 1;
+    ctx.setLineDash(locked ? [] : [3, 5]);
+    ctx.beginPath(); ctx.moveTo(muzzle.x / SUB, muzzle.y / SUB); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeRect(Math.round(tx) - 4.5, Math.round(ty) - 4.5, 9, 9);
+    ctx.beginPath(); ctx.moveTo(tx - 7, ty); ctx.lineTo(tx + 7, ty); ctx.moveTo(tx, ty - 7); ctx.lineTo(tx, ty + 7); ctx.stroke();
+    ctx.fillStyle = locked ? ENEMY_PALETTE.redHi : ENEMY_PALETTE.teal;
+    ctx.fillRect(x - 8, bottom - 32, Math.max(1, Math.floor(16 * e.timer / ENEMY_COMBAT.droneCharge)), 2);
   }
   if (e.kind === "brute") {
-    const crouch = e.state === "windup" ? 3 : 0;
-    const punch = e.state === "punch";
-    ctx.fillStyle = "rgba(0,0,0,.35)";
-    ctx.fillRect(x + 2, y + e.h - 1, e.w + 2, 2);
-    ctx.fillStyle = "#17391f";
-    ctx.fillRect(x + 2, y + 8 + crouch, 15, 10 - crouch);
-    ctx.fillStyle = "#3fbf6a";
-    ctx.fillRect(x + 1, y + 5 + crouch, 16, 10 - crouch);
-    ctx.fillStyle = "#86e89a";
-    ctx.fillRect(x + 4, y + 6 + crouch, 9, 3);
-    ctx.fillStyle = "#e8384f";
-    ctx.fillRect(x + 3, y + 2 + crouch, 12, 7);
-    ctx.fillStyle = "#ff8b9b";
-    ctx.fillRect(x + 5, y + 3 + crouch, 6, 2);
-    ctx.fillStyle = e.state === "windup" ? "#ffe066" : "#ffffff";
-    ctx.fillRect(x + (e.facing > 0 ? 11 : 4), y + 5 + crouch, 2, 2);
-    ctx.fillStyle = "#16101f";
-    ctx.fillRect(x + (e.facing > 0 ? 12 : 5), y + 6 + crouch, 1, 1);
-    ctx.fillStyle = "#245137";
-    ctx.fillRect(x + 3, y + 16, 4, 4);
-    ctx.fillRect(x + 12, y + 16, 4, 4);
-    if (punch) {
-      const armX = e.facing > 0 ? x + 17 : x - 7;
-      ctx.fillStyle = "#3fbf6a";
-      ctx.fillRect(armX, y + 9, 9, 4);
-      ctx.fillStyle = "#ffe066";
-      ctx.fillRect(armX + (e.facing > 0 ? 6 : 0), y + 8, 4, 6);
-    }
-    if (e.state === "windup") {
-      ctx.fillStyle = "#ffe066";
-      ctx.fillRect(x + (e.facing > 0 ? 18 : -5), y - 5, 3, 2);
-    }
-  } else {
-    const flap = Math.sin((t + e.timer) / 3) * (e.state === "charge" ? 8 : 5);
-    const cx = x + 9;
-    const cy = y + 8;
-    ctx.fillStyle = e.state === "charge" ? "#ff7ad9" : "#ff9cda";
+    ctx.fillStyle = ENEMY_PALETTE.shadow;
     ctx.beginPath();
-    ctx.moveTo(cx - 4, cy - 1);
-    ctx.lineTo(x - 4, cy - 5 - flap);
-    ctx.lineTo(x + 3, cy + 4);
-    ctx.closePath();
+    ctx.ellipse(x, bottom, 12, 2, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(cx + 4, cy - 1);
-    ctx.lineTo(x + 22, cy - 5 + flap);
-    ctx.lineTo(x + 15, cy + 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#5a2aa8";
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 7, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#b98cff";
-    ctx.fillRect(cx - 4, cy - 6, 7, 3);
-    ctx.fillStyle = "#fff7b0";
-    ctx.fillRect(cx + e.facing * 2, cy - 2, 3, 3);
-    ctx.fillStyle = "#ff7ad9";
-    ctx.fillRect(cx + e.facing * 2, cy + 3, 4, 2);
-    if (e.state === "charge") {
-      ctx.fillStyle = "rgba(124,242,255,.35)";
-      ctx.beginPath();
-      ctx.arc(cx + e.facing * 9, cy + 3, 7 + (e.timer % 5), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#7cf2ff";
-      ctx.fillRect(cx + e.facing * 8, cy + 2, 3, 3);
-    }
   }
-  if (e.state === "dead") ctx.restore();
+  ctx.translate(x, bottom);
+  ctx.scale(e.facing < 0 ? -1 : 1, 1);
+  // Local x=20 is the torso centre. The sprite's body follows the real hitbox.
+  if (e.state === "dead") {
+    ctx.translate(0, 4 * (1 - e.timer / 24));
+    ctx.rotate((1 - e.timer / 24) * .8);
+  }
+  ctx.drawImage(sprite, -20, e.kind === "brute" ? -34 : -28);
+  ctx.restore();
 }
 
-function drawEnemyShot(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+function drawEnemyShot(ctx: CanvasRenderingContext2D, shot: EnemyShot, t: number) {
+  const x = shot.x / SUB;
+  const y = shot.y / SUB;
   const pulse = t % 4 < 2;
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  ctx.fillStyle = "rgba(124,242,255,.25)";
+  ctx.strokeStyle = ENEMY_PALETTE.teal;
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.4;
+  ctx.beginPath(); ctx.moveTo(x - shot.vx / SUB * 7, y - shot.vy / SUB * 7); ctx.lineTo(x, y); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = ENEMY_PALETTE.glow;
   ctx.fillRect(Math.round(x - 5), Math.round(y - 5), 10, 10);
-  ctx.fillStyle = "#7cf2ff";
+  ctx.fillStyle = ENEMY_PALETTE.teal;
   ctx.fillRect(Math.round(x - (pulse ? 3 : 2)), Math.round(y - (pulse ? 2 : 3)), pulse ? 6 : 4, pulse ? 4 : 6);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(Math.round(x - 1), Math.round(y - 1), 2, 2);

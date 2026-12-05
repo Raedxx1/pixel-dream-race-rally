@@ -1,10 +1,15 @@
 import { IN_MASK } from "./input";
-import { WORLDS, type Level } from "./level";
+import { CAMPAIGN_LEVELS, type Level } from "./level";
 import { decodeRLE } from "./recorder";
 import { createSim, hashState, step } from "./sim";
 
 export const MAX_LEVEL_FRAMES = 36_000; // ten minutes per world
 export const MAX_RLE_VALUES = 200_000;
+export const GAME_VERSION = "8";
+
+export function assertCurrentGameVersion(version: string) {
+  if (version !== GAME_VERSION) throw new Error("تغيّرت قواعد اللعبة؛ حدّث الصفحة وابدأ جولة جديدة");
+}
 
 export interface SegmentPayload {
   levelId: string;
@@ -78,9 +83,9 @@ export function verifySegment(
 
 /** Replays every official world and derives the result entirely from the inputs. */
 export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
-  if (payloads.length !== WORLDS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس");
+  if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس ومواجهة أبوخشم");
   const segments = payloads.map((payload, index) => {
-    const level = WORLDS[index];
+    const level = CAMPAIGN_LEVELS[index];
     if (!level) throw new Error("المرحلة غير موجودة");
     return verifySegment(level, payload, index);
   });
