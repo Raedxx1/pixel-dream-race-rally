@@ -16,6 +16,7 @@ const tinyGoal: Level = {
   startX: 2,
   startY: 2,
   signs: [],
+  enemies: [],
 };
 
 function runFrames(level: Level, frames: number[]) {
