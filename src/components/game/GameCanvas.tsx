@@ -25,6 +25,8 @@ import {
 } from "@/game/sim";
 import { AR } from "@/game/strings.ar";
 import { RunVideoRecorder } from "@/game/video";
+import { DEFAULT_SKIN, SKINS, SKIN_STORAGE_KEY, isSkinId, type SkinId } from "@/game/skins";
+import { SkinPreview } from "./SkinPreview";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
 import { beginSpeedrun, cancelSpeedrun, submitSpeedrun } from "@/lib/runs.functions";
@@ -62,6 +64,7 @@ type Screen =
   | { kind: "top" }
   | { kind: "contest" }
   | { kind: "settings" }
+  | { kind: "skins" }
   | { kind: "play" }
   | { kind: "levelDone"; split: Split }
   | { kind: "runDone" };
@@ -92,6 +95,9 @@ export function GameCanvas() {
   const recRef = useRef(new InputRecorder());
   const rendererRef = useRef(new Renderer());
   const runningRef = useRef(false);
+  const skinRef = useRef<SkinId>(DEFAULT_SKIN);
+  const [skinId, setSkinId] = useState<SkinId>(DEFAULT_SKIN);
+  const [hoverSkin, setHoverSkin] = useState<SkinId | null>(null);
   const [mode, setMode] = useState<Mode>("speedrun");
   const [levelIdx, setLevelIdx] = useState(0);
   const [splits, setSplits] = useState<Split[]>([]);
@@ -118,6 +124,16 @@ export function GameCanvas() {
     audio.setSettings(s);
     const b = Number(localStorage.getItem(BEST_KEY));
     if (b > 0) setBest(b);
+    try {
+      const saved = localStorage.getItem(SKIN_STORAGE_KEY);
+      if (isSkinId(saved)) {
+        skinRef.current = saved;
+        setSkinId(saved);
+        rendererRef.current = new Renderer(saved);
+      }
+    } catch {
+      // Storage can be blocked; the default character is fine.
+    }
     const unlock = () => {
       audio.unlock();
       audio.playMusic(screenRef.current.kind === "play" ? levelRef.current.theme : "menu");
@@ -137,6 +153,17 @@ export function GameCanvas() {
     audio.setSettings(next);
   };
 
+  const chooseSkin = (id: SkinId) => {
+    skinRef.current = id;
+    setSkinId(id);
+    rendererRef.current = new Renderer(id);
+    try {
+      localStorage.setItem(SKIN_STORAGE_KEY, id);
+    } catch {
+      // Ignore: the choice just will not persist.
+    }
+  };
+
   const levels = mode === "speedrun" ? WORLDS : PRACTICE_LEVELS;
   const level = levels[levelIdx] ?? TEST_ROOM;
   const doneFrames = splits.reduce((a, s) => a + s.frames, 0);
@@ -146,7 +173,7 @@ export function GameCanvas() {
     levelRef.current = lv;
     simRef.current = createSim(lv);
     recRef.current = new InputRecorder();
-    rendererRef.current = new Renderer();
+    rendererRef.current = new Renderer(skinRef.current);
     keysRef.current = 0;
     runningRef.current = true;
     setHud({ frames: 0, deaths: 0 });
@@ -346,7 +373,8 @@ export function GameCanvas() {
         sc !== "select" &&
         sc !== "top" &&
         sc !== "contest" &&
-        sc !== "settings"
+        sc !== "settings" &&
+        sc !== "skins"
       ) {
         actionsRef.current.restart();
         return;
@@ -534,7 +562,7 @@ export function GameCanvas() {
                   </span>
                 </button>
               </div>
-              <div className="grid w-full max-w-xl grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
+              <div className="grid w-full max-w-xl grid-cols-2 gap-2 md:grid-cols-5 md:gap-3">
                 <button
                   type="button"
                   onClick={() => void navigate({ to: "/leaderboard" })}
@@ -562,6 +590,13 @@ export function GameCanvas() {
                   className={menuBtn}
                 >
                   👤 حسابي
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScreen({ kind: "skins" })}
+                  className={`${menuBtn} col-span-2 md:col-span-1`}
+                >
+                  🎭 الشخصيات
                 </button>
               </div>
               {submission === "error" && screen.kind === "menu" && (
@@ -634,6 +669,44 @@ export function GameCanvas() {
                     />
                   </label>
                 ))}
+              </div>
+              <button type="button" onClick={toMenu} className={ghostBtn}>
+                {AR.back}
+              </button>
+            </div>
+          )}
+
+          {screen.kind === "skins" && (
+            <div className={panel}>
+              <p className="text-2xl font-black text-primary md:text-4xl">🎭 الشخصيات</p>
+              <p className="text-xs font-bold text-muted-foreground md:text-sm">
+                شخصيات متابعين اكس دريم. الشكل فقط، واللعب نفسه ما يتغير.
+              </p>
+              <div className="grid w-full max-w-2xl grid-cols-3 gap-2 md:gap-3">
+                {SKINS.map((sk) => {
+                  const chosen = sk.id === skinId;
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      onClick={() => chooseSkin(sk.id)}
+                      onPointerEnter={() => setHoverSkin(sk.id)}
+                      onPointerLeave={() => setHoverSkin(null)}
+                      aria-pressed={chosen}
+                      className={`flex flex-col items-center gap-0.5 rounded-xl border-2 bg-card/80 px-1 py-2 hover:bg-card ${chosen ? "border-accent" : "border-primary/40"}`}
+                      style={chosen ? { boxShadow: `0 0 18px -4px ${sk.fx.accent}` } : undefined}
+                    >
+                      <SkinPreview skinId={sk.id} active={chosen || hoverSkin === sk.id} />
+                      <span className="text-sm font-black md:text-base">
+                        {sk.name}
+                        {chosen ? " ✓" : ""}
+                      </span>
+                      <span className="text-[10px] font-bold text-muted-foreground md:text-xs">
+                        {sk.tag}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
               <button type="button" onClick={toMenu} className={ghostBtn}>
                 {AR.back}

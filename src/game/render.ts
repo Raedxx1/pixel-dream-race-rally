@@ -16,6 +16,8 @@ import {
   SUB,
   type SimState,
 } from "./sim";
+import { DEFAULT_SKIN, phaseFor, skinById, type PoseState, type SkinDef, type SkinId } from "./skins";
+import { getSkinCanvas, getSkinGhost } from "./skinSprites";
 
 export const VIEW_W = 480;
 export const VIEW_H = 270;
@@ -60,7 +62,7 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 
 const S = 22; // sprite size
 
-function buildDream(tint: string | null): HTMLCanvasElement {
+export function buildDream(tint: string | null): HTMLCanvasElement {
   const [c, g] = makeCanvas(S, S);
   const px = (x: number, y: number, col: string) => {
     g.fillStyle = col;
@@ -517,6 +519,11 @@ export class Renderer {
     vignette: HTMLCanvasElement;
   } | null = null;
   themes = new Map<ThemeId, ThemeAssets>();
+  skin: SkinDef;
+
+  constructor(skinId: SkinId = DEFAULT_SKIN) {
+    this.skin = skinById(skinId);
+  }
 
   private init() {
     const [vig, vg] = makeCanvas(VIEW_W, VIEW_H);
@@ -558,7 +565,8 @@ export class Renderer {
     const p = s.player;
     const cx = p.x / SUB + PW / 2;
     const fy = p.y / SUB + PH;
-    const dust = ["#f6d79c", "#e3b878", "#c79a66"];
+    const fx = this.skin.fx;
+    const dust = fx.dust;
     if (s.events & (EV_JUMP | EV_WALLJUMP)) {
       this.burst(cx, fy, 8, dust, 1.3, 2, 0.05);
       this.sx = 0.75;
@@ -571,16 +579,16 @@ export class Renderer {
     }
     if (s.events & EV_SLIDE) this.burst(cx, fy, 8, dust, 1.4, 2, 0.04);
     if (s.events & EV_DASH) {
-      this.burst(cx, fy - 9, 14, ["#ffb347", "#ff6b1a", "#ffe066"], 2.2, 2, 0, true);
-      this.rings.push({ x: cx, y: fy - 9, r: 4, max: 22, color: "#ffb347" });
+      this.burst(cx, fy - 9, 14, fx.dash, 2.2, 2, 0, true);
+      this.rings.push({ x: cx, y: fy - 9, r: 4, max: 22, color: fx.dash[0] ?? "#ffb347" });
       this.sx = 1.35;
       this.sy = 0.75;
       if (!reducedMotion) this.shake = 3;
     }
     if (s.events & EV_BOMB) {
-      this.burst(cx, fy, 34, ["#ff6b1a", "#ffe066", "#ff3d3d", "#fff3c4"], 4, 3, 0.06, true);
+      this.burst(cx, fy, 34, fx.boom, 4, 3, 0.06, true);
       this.burst(cx, fy, 14, ["#3a3346", "#5a5068"], 1.5, 4, -0.02);
-      this.rings.push({ x: cx, y: fy, r: 4, max: 48, color: "#ffe066" });
+      this.rings.push({ x: cx, y: fy, r: 4, max: 48, color: fx.boom[1] ?? "#ffe066" });
       this.sx = 0.7;
       this.sy = 1.35;
       if (!reducedMotion) {
@@ -603,8 +611,8 @@ export class Renderer {
       if (!reducedMotion) this.flash = 0.6;
     }
     if (s.events & EV_DIE) {
-      this.burst(cx, fy - 9, 36, ["#15141e", "#ff6b1a", "#ffe066", "#2f6bff"], 3.5, 3, 0.1, false);
-      this.rings.push({ x: cx, y: fy - 9, r: 4, max: 40, color: "#ff6b1a" });
+      this.burst(cx, fy - 9, 36, fx.die, 3.5, 3, 0.1, false);
+      this.rings.push({ x: cx, y: fy - 9, r: 4, max: 40, color: fx.die[1] ?? "#ff6b1a" });
       if (!reducedMotion) {
         this.shake = 7;
         this.flash = 0.35;
@@ -629,13 +637,32 @@ export class Renderer {
     const p = s.player;
     const px = p.x / SUB;
     const py = p.y / SUB;
+    const skin = this.skin;
+    const isDream = !skin.paint;
+    const skinGhost = isDream ? null : getSkinGhost(skin);
     if (p.dashTimer > 0 && t % 2 === 0) this.trail.push({ x: px, y: py, life: 12, facing: p.facing, crouched: p.crouched });
 
     // spark from fuse while running
-    if (s.deadTimer === 0 && t % 3 === 0) {
+    if (isDream && s.deadTimer === 0 && t % 3 === 0) {
       const fx = px + PW / 2 - p.facing * 4;
       const fy = py + PH - 22;
       this.particles.push({ x: fx, y: fy, vx: (Math.random() - 0.5) * 0.6, vy: -Math.random() * 0.8, life: 12, max: 12, color: p.bombAvailable ? "#ffe066" : "#777", size: 1, grav: 0.02, glow: true });
+    }
+    // Per-skin ambient particles are cosmetic and do not affect simulation.
+    const amb = skin.fx.ambient;
+    if (amb && s.deadTimer === 0 && t % amb.every === 0) {
+      this.particles.push({
+        x: px + PW / 2 + (Math.random() - 0.5) * 12,
+        y: py + 4 + Math.random() * 12,
+        vx: (Math.random() - 0.5) * 0.4 - p.facing * 0.15,
+        vy: -0.2 - Math.random() * 0.5,
+        life: 22,
+        max: 22,
+        color: amb.colors[Math.floor(Math.random() * amb.colors.length)] ?? "#ffffff",
+        size: 1,
+        grav: -0.01,
+        glow: false,
+      });
     }
     // running dust
     if (p.onGround && Math.abs(p.vx) > 400 && t % 6 === 0) this.burst(px + PW / 2, py + PH, 1, ["#e3b878"], 0.6, 2, -0.01);
@@ -848,7 +875,7 @@ export class Renderer {
     // dash afterimages
     for (const tr of this.trail) {
       ctx.globalAlpha = (tr.life / 12) * 0.6;
-      drawSprite(ctx, A.ghost, tr.x, tr.y, tr.facing, 1, tr.crouched ? 0.7 : 1, 0);
+      drawSprite(ctx, skinGhost ?? A.ghost, tr.x, tr.y, tr.facing, 1, tr.crouched ? 0.7 : 1, 0);
       tr.life -= 1;
     }
     ctx.globalAlpha = 1;
@@ -861,7 +888,34 @@ export class Renderer {
     this.tilt += (targetTilt - this.tilt) * 0.25;
     if (this.springAnim > 0) this.springAnim -= 1;
 
-    if (s.deadTimer === 0) {
+    if (s.deadTimer === 0 && !isDream) {
+      const moving = p.onGround && Math.abs(p.vx) > 100;
+      const st: PoseState = p.dashTimer > 0 ? "dash" : !p.onGround ? "air" : moving ? "run" : "idle";
+      const sprite = getSkinCanvas(skin, { st, ph: phaseFor(st, t, p.vy) });
+      const crouchK = p.crouched ? 0.62 : 1;
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.beginPath();
+      ctx.ellipse(px + PW / 2, py + PH + 0.5, 7, 1.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (sprite) {
+        drawSprite(ctx, sprite, px, py, p.facing, this.sx, this.sy * crouchK, this.tilt);
+        // Double-jump indicator: bright while available, grey once spent.
+        const sparkX = px + PW / 2;
+        const sparkY = py + PH - 1 - (sprite.height - 2) * this.sy * crouchK - 3;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const sr = p.bombAvailable ? 3 + Math.sin(t / 3) : 1.5;
+        ctx.globalAlpha = p.bombAvailable ? 0.55 : 0.4;
+        ctx.fillStyle = p.bombAvailable ? skin.fx.accent : "#777777";
+        ctx.beginPath();
+        ctx.arc(sparkX, sparkY, sr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = p.bombAvailable ? "#ffffff" : "#999999";
+        ctx.fillRect(Math.round(sparkX) - 1, Math.round(sparkY) - 1, 2, 2);
+        ctx.restore();
+      }
+    } else if (s.deadTimer === 0) {
       const running = p.onGround && Math.abs(p.vx) > 100;
       const bob = running ? Math.abs(Math.sin(t / 3)) * 1.5 : p.onGround ? Math.sin(t / 20) * 0.5 : 0;
       const crouchY = p.crouched ? 0.62 : 1;
@@ -984,6 +1038,6 @@ function drawSprite(
   ctx.translate(Math.round(footX), Math.round(footY));
   ctx.rotate(tilt);
   ctx.scale(facing * sx, sy);
-  ctx.drawImage(img, -S / 2, -S);
+  ctx.drawImage(img, -img.width / 2, -img.height);
   ctx.restore();
 }
