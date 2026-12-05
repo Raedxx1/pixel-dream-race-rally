@@ -6,4 +6,6 @@ export const IN_DOWN = 8;
 export const IN_JUMP = 16;
 export const IN_DASH = 32;
 export const IN_BOMB = 64;
-export const IN_MASK = 127;
+/** Blast attack (kills enemies and pops projectiles). */
+export const IN_ATTACK = 128;
+export const IN_MASK = 255;
