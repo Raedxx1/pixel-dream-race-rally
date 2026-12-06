@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_DEFS, CARD_SEASON_SEED, addCard, cardIndex, cardStats, emptyLoadout, rollOffer } from "../game/cards";
+import { CARD_DEFS, CARD_SEASON_SEED, addCard, cardIndex, cardStats, cardValueText, emptyLoadout, rollOffer } from "../game/cards";
 import { KHASHMRITA_TRIAL, WORLDS, type Level } from "../game/level";
 import { chooseChest, createSim, EV_EARTHQUAKE, EV_SHIELD_ABSORB, hashState, step, SUB, type Enemy } from "../game/sim";
 import { IN_ATTACK, IN_DASH, IN_DOWN } from "../game/input";
@@ -178,5 +178,13 @@ describe("official roguelike cards", () => {
     s.player.y = 1000 * SUB;
     step(flat, s, 0);
     expect(s.deaths).toBe(1);
+  });
+});
+
+describe("chest card text", () => {
+  it("does not throw for a card already at its stack limit", () => {
+    const index = 0;
+    const maxed = addCard(addCard(emptyLoadout(), index), index);
+    expect(() => cardValueText(index, maxed)).not.toThrow();
   });
 });

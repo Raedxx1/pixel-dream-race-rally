@@ -179,6 +179,7 @@ export function chestPickCount(levelId: string, chestId: number): number {
 export function cardValueText(index: number, loadout: readonly number[]): string {
   const card = CARD_DEFS[index];
   if (!card) return "";
+  if ((loadout[index] ?? 0) >= card.maxStacks) return "وصلت للحد الأقصى";
   const before = cardStats(loadout);
   const after = cardStats(addCard(loadout, index));
   switch (card.id) {

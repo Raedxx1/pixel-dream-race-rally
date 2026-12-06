@@ -33,7 +33,9 @@ interface ChestOverlayProps {
   onPick: (index: number) => void;
 }
 
-export function ChestOverlay({ offer, picks, loadout, boss, onPick }: ChestOverlayProps) {
+export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, onPick }: ChestOverlayProps) {
+  // Show "before → after" against the loadout at chest open, so a second boss pick never re-rolls numbers of a claimed card.
+  const [loadout] = useState(() => [...liveLoadout]);
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const [revealed, setRevealed] = useState(reduced);
   const revealedRef = useRef(reduced);
@@ -152,7 +154,7 @@ export function ChestOverlay({ offer, picks, loadout, boss, onPick }: ChestOverl
                 <CardIcon id={card.id} />
                 <strong>{card.name}</strong>
                 <span className="chest-card__value">{cardValueText(cardIndex, loadout)}</span>
-                <span className="chest-card__stack">التكديس {(loadout[cardIndex] ?? 0) + 1}/{card.maxStacks}</span>
+                <span className="chest-card__stack">التكديس {Math.min(card.maxStacks, (loadout[cardIndex] ?? 0) + 1)}/{card.maxStacks}</span>
                 {claimed && <span className="chest-card__claimed">تم الاختيار ✓</span>}
                 {selected === index && <span className="chest-card__shards" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ "--shard": i } as CSSProperties} />)}</span>}
               </span>

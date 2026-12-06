@@ -811,7 +811,8 @@ export function GameCanvas() {
           const focused = buttons.find((button) => button === document.activeElement);
           (focused ?? buttons[0])?.click();
         }
-        if (padBack && !uiPad.back && screenRef.current.kind !== "menu") {
+        // The dash button doubles as "back"; never let a held dash throw away a speedrun between stages.
+        if (padBack && !uiPad.back && screenRef.current.kind !== "menu" && screenRef.current.kind !== "levelDone") {
           if (pausedRef.current) actionsRef.current.resumeGame();
           else actionsRef.current.toMenu();
         }
