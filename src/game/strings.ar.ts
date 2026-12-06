@@ -48,4 +48,21 @@ export const AR = {
   ],
   music: "الموسيقى",
   sfx: "المؤثرات الصوتية",
+  solatriName: "سولاتري",
+  solatriSubtitle: "سيد السماء الملثّم",
+  solatriWarning: "تحذير!",
+  solatriPhases: {
+    p1: "الهجّام",
+    p2: "القصف",
+    p3: "الانهيار",
+  },
+  solatriTaunts: [
+    "هذي سمائي!",
+    "جرب تفلت منها!",
+    "النظارة ما تطيح!",
+  ],
+  solatriControls: "الأسهم/WASD طيران · Space تركيز · Shift مناورة · Q رشاش · E مطوّل ثم إفلات صاروخ",
+  solatriDefeatTitle: "هزمت سولاتري!",
+  solatriNextLabel: "كمل للمرحلة الخامسة ←",
+  solatriFaceLabel: "واجه سولاتري ←",
 } as const;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IN_JUMP } from "../game/input";
 import { WORLDS, type Level } from "../game/level";
-import { createSim, step, SUB, hashState } from "../game/sim";
+import { createSim, step, SUB, hashState, PW } from "../game/sim";
 import { gateOpen, collisionLevel, ziplinePoint } from "../game/stageMechanics";
 
 function ropeArena(): Level {
@@ -42,6 +42,23 @@ describe("fast rope routes", () => {
     s.zipline = 0; expect(hashState(s)).not.toBe(original);
     const attached = hashState(s); s.zipProgress = 1536; expect(hashState(s)).not.toBe(attached);
     const riding = hashState(s); s.combatMask = 1; expect(hashState(s)).not.toBe(riding);
+  });
+  it("lets every forest rope reach its landing without hitting the wall", () => {
+    const world = WORLDS[2];
+    if (!world) throw new Error("Missing forest");
+    for (const [index, line] of (world.mechanics?.ziplines ?? []).entries()) {
+      const s = createSim(world);
+      for (const enemy of s.enemies) enemy.state = "dead";
+      s.player.x = line.x * SUB - PW * SUB / 2;
+      s.player.y = line.y * SUB + 6 * SUB;
+      s.player.onGround = false;
+      step(world, s, 0);
+      expect(s.zipline, `rope ${index + 1} attaches`).toBe(index);
+      for (let frame = 0; frame < 120 && s.zipline >= 0 && s.deadTimer === 0; frame++) step(world, s, 0);
+      expect(s.deaths, `rope ${index + 1} stays safe`).toBe(0);
+      expect(s.zipline, `rope ${index + 1} detaches`).toBe(-1);
+      expect(s.zipProgress, `rope ${index + 1} reaches its endpoint`).toBe((line.endX - line.x) * SUB);
+    }
   });
 });
 

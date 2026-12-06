@@ -2,12 +2,22 @@
 import type { Level } from "./level";
 
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Laser extends Rect { period: number; on: number; warning: number; offset: number }
+export interface Laser extends Rect { period: number; on: number; warning: number; offset: number; style?: "beam" | "plume" }
 export interface Saw { x: number; y: number; endX: number; endY: number; radius: number; period: number; offset: number }
 export interface StageSwitch { id: number; x: number; y: number }
 export interface Gate extends Rect { requires: number; arenaId?: number }
 export interface Zipline { x: number; y: number; endX: number; endY: number; speed: number }
-export interface StageMechanics { lasers: Laser[]; saws: Saw[]; switches: StageSwitch[]; gates: Gate[]; ziplines?: Zipline[] }
+export interface PlatformPath { endX: number; endY: number; period: number; hold: number; offset: number }
+export interface PlatformPhase { period: number; on: number; warning: number; offset: number }
+export interface Platform extends Rect { path?: PlatformPath; phase?: PlatformPhase }
+export interface StageMechanics {
+  lasers: Laser[];
+  saws: Saw[];
+  switches: StageSwitch[];
+  gates: Gate[];
+  ziplines?: Zipline[];
+  platforms?: Platform[];
+}
 
 export function ziplinePoint(line: Zipline, progress: number): { x: number; y: number } {
   const dx = line.endX - line.x;
@@ -26,6 +36,45 @@ export function sawPosition(saw: Saw, frame: number): { x: number; y: number } {
   const half = period / 2;
   const progress = phase <= half ? phase : period - phase;
   return { x: saw.x + Math.trunc((saw.endX - saw.x) * progress / half), y: saw.y + Math.trunc((saw.endY - saw.y) * progress / half) };
+}
+
+/** A cycle includes a rest at both ends. Travel never exceeds one pixel per frame by authoring convention. */
+export function platformPosition(platform: Platform, frame: number): { x: number; y: number } {
+  const path = platform.path;
+  if (!path) return { x: platform.x, y: platform.y };
+  const cycle = ((frame + path.offset) % path.period + path.period) % path.period;
+  const travel = Math.floor((path.period - path.hold * 2) / 2);
+  if (travel <= 0) return { x: platform.x, y: platform.y };
+  let progress = 0;
+  if (cycle < path.hold) progress = 0;
+  else if (cycle < path.hold + travel) progress = cycle - path.hold;
+  else if (cycle < path.hold * 2 + travel) progress = travel;
+  else progress = Math.max(0, travel - (cycle - path.hold * 2 - travel));
+  return {
+    x: platform.x + Math.trunc((path.endX - platform.x) * progress / travel),
+    y: platform.y + Math.trunc((path.endY - platform.y) * progress / travel),
+  };
+}
+
+export function platformPhase(platform: Platform, frame: number): "on" | "warning" | "off" {
+  const phase = platform.phase;
+  if (!phase) return "on";
+  const cycle = ((frame + phase.offset) % phase.period + phase.period) % phase.period;
+  return cycle < phase.on
+    ? cycle >= phase.on - phase.warning ? "warning" : "on"
+    : "off";
+}
+
+export function platformSolid(platform: Platform, frame: number): boolean {
+  return platformPhase(platform, frame) !== "off";
+}
+
+export function activePlatformMask(level: Level, frame: number): number {
+  let mask = 0;
+  for (const [index, platform] of (level.mechanics?.platforms ?? []).entries()) {
+    if (index < 31 && platform.phase && platformSolid(platform, frame)) mask |= 1 << index;
+  }
+  return mask;
 }
 
 export function gateOpen(gate: Gate, mask: number, combatMask = 0): boolean {

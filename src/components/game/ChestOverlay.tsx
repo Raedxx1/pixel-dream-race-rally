@@ -30,10 +30,11 @@ interface ChestOverlayProps {
   picks: number[];
   loadout: number[];
   boss: boolean;
+  bossName?: string;
   onPick: (index: number) => void;
 }
 
-export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, onPick }: ChestOverlayProps) {
+export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossName = "خشمريتا", onPick }: ChestOverlayProps) {
   // Show "before → after" against the loadout at chest open, so a second boss pick never re-rolls numbers of a claimed card.
   const [loadout] = useState(() => [...liveLoadout]);
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -44,7 +45,7 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, onPick 
   const selectingRef = useRef(false);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const timers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const needed = boss ? 2 : 1;
+  const needed = Math.min(boss ? 2 : 1, offer.length);
 
   const reveal = useCallback(() => {
     if (revealedRef.current) return;
@@ -126,8 +127,8 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, onPick 
       {!revealed && <div className="chest-drop" aria-hidden="true"><span className="chest-lid" /><span className="chest-body">◆</span>{Array.from({ length: 10 }, (_, i) => <i key={i} style={{ "--spark": i } as CSSProperties} />)}</div>}
       <div className="chest-heading">
         <span className="chest-timer">المؤقت متوقف</span>
-        <h2 id="chest-title">{boss ? "غنيمة خشمريتا" : "صندوق الطاقة"}</h2>
-        <p>{boss ? `اختر بطاقتين · ${picks.length}/${needed}` : "اختر بطاقة واحدة"}</p>
+        <h2 id="chest-title">{boss ? `غنيمة ${bossName}` : "صندوق الطاقة"}</h2>
+        <p>{boss && needed === 2 ? `اختر بطاقتين · ${picks.length}/${needed}` : "اختر بطاقة واحدة"}</p>
       </div>
       {!revealed && <button type="button" className="chest-skip" onClick={reveal}>تخطي الأنيميشن ←</button>}
       <div className="chest-cards" role="list" aria-label="البطاقات المعروضة">

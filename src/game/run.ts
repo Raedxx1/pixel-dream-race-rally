@@ -6,7 +6,7 @@ import { chooseChest, createSim, hashState, step, type SimState } from "./sim";
 
 export const MAX_LEVEL_FRAMES = 36_000; // ten minutes per world
 export const MAX_RLE_VALUES = 200_000;
-export const GAME_VERSION = "11";
+export const GAME_VERSION = "15";
 
 export function assertCurrentGameVersion(version: string) {
   if (version !== GAME_VERSION) throw new Error("تغيّرت قواعد اللعبة؛ حدّث الصفحة وابدأ جولة جديدة");
@@ -115,7 +115,7 @@ export function verifySegment(
 
 /** Replays every official entry and carries only verified card picks into the next one. */
 export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
-  if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس ومواجهة أبوخشم");
+  if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس ومواجهتي أبوخشم وسولاتري");
   const segments: VerifiedSegment[] = [];
   let loadout = normalizeLoadout();
   for (let index = 0; index < payloads.length; index++) {

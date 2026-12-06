@@ -2,8 +2,9 @@
 // positions and velocities are in subpixels (1px = 256). No clocks, no randomness.
 import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_RANGED, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
 import { TILE, tileAt, type Level } from "./level";
-import { collisionLevel, gateOpen, pressStageSwitches, stageHits, ziplinePoint } from "./stageMechanics";
+import { activePlatformMask, collisionLevel, gateOpen, platformPosition, platformSolid, pressStageSwitches, stageHits, ziplinePoint } from "./stageMechanics";
 import { bossBody, damageBoss, createBoss, hashBoss, updateBoss, type BossState } from "./boss";
+import { createAirState, hashAir, stepAir, type AirState } from "./air";
 import { CAMPAIGN_LEVELS } from "./level";
 import { CARD_SEASON_SEED, addCard, cardStats, chestPickCount, emptyLoadout, normalizeLoadout, rollOffer, type Loadout } from "./cards";
 
@@ -87,6 +88,8 @@ export const EV_CHEST_OPEN = 4194304;
 export const EV_CARD_PICK = 8388608;
 export const EV_FALL_SAVE = 16777216;
 export const EV_EARTHQUAKE = 33554432;
+export const EV_PHASE = 134217728;
+export const EV_PLATFORM_RIDE = 67108864;
 
 export interface Player {
   x: number;
@@ -179,7 +182,10 @@ export interface SimState {
   zipline: number;
   zipProgress: number;
   zipCooldown: number;
+  platform: number;
+  phaseMask: number;
   boss: BossState | null;
+  air: AirState | null;
   loadout: Loadout;
   shields: number;
   invuln: number;
@@ -237,7 +243,7 @@ function clearSpawnArea(level: Level, x: number, y: number, w: number, h: number
   for (let tx = left; tx <= right; tx++) {
     for (let ty = top; ty <= bottom; ty++) {
       const tile = tileAt(level, tx, ty);
-      if (tile === "#" || tile === "^") return false;
+      if (tile === "#" || tile === "^" || tile === "L") return false;
     }
   }
   return true;
@@ -279,7 +285,7 @@ function spawnEnemies(level: Level): Enemy[] {
   for (let tx = 2; tx < level.width - 2; tx++) {
     if (protectedTile(tx)) continue;
     for (let ty = 1; ty < level.height; ty++) {
-      if (tileAt(level, tx, ty) !== "#" || tileAt(level, tx, ty - 1) === "#" || tileAt(level, tx, ty - 1) === "^") continue;
+      if (tileAt(level, tx, ty) !== "#" || tileAt(level, tx, ty - 1) === "#" || tileAt(level, tx, ty - 1) === "^" || tileAt(level, tx, ty - 1) === "L") continue;
       if (tileAt(level, tx, ty - 2) === "#") continue;
       surfaces.push({ tx, ty });
       break;
@@ -387,7 +393,10 @@ export function createSim(level: Level, loadout: readonly number[] = emptyLoadou
     zipline: -1,
     zipProgress: 0,
     zipCooldown: 0,
+    platform: -1,
+    phaseMask: activePlatformMask(level, 0),
     boss: level.boss ? createBoss(level.boss) : null,
+    air: level.aerial ? createAirState(stats.fallSave) : null,
     loadout: cards,
     shields: stats.shieldCapacity,
     invuln: 0,
@@ -465,6 +474,67 @@ function moveAxis(level: Level, s: SimState, axis: "x" | "y"): boolean {
   }
   if (axis === "x") p.x = target;
   else p.y = target;
+  return false;
+}
+
+function supportingPlatform(level: Level, s: SimState, frame = s.frame): number {
+  const box = playerBox(s.player);
+  const feet = box.y + box.h;
+  for (const [index, platform] of (level.mechanics?.platforms ?? []).entries()) {
+    if (!platformSolid(platform, frame)) continue;
+    const point = platformPosition(platform, frame);
+    if (box.x + box.w <= point.x || box.x >= point.x + platform.w) continue;
+    if (feet >= point.y - 1 && feet <= point.y + 1) return index;
+  }
+  return -1;
+}
+
+function carryPlatformRider(level: Level, s: SimState): boolean {
+  const index = supportingPlatform(level, s);
+  if (index !== s.platform) {
+    s.platform = index;
+    if (index >= 0) s.events |= EV_PLATFORM_RIDE;
+  }
+  if (index < 0) return false;
+  const platform = level.mechanics?.platforms?.[index];
+  if (!platform?.path) return true;
+  const current = platformPosition(platform, s.frame);
+  const previous = platformPosition(platform, s.frame - 1);
+  const dx = (current.x - previous.x) * SUB;
+  const dy = (current.y - previous.y) * SUB;
+  if (dx === 0 && dy === 0) return true;
+  const vx = s.player.vx;
+  const vy = s.player.vy;
+  s.player.vx = dx;
+  moveAxis(level, s, "x");
+  s.player.vy = dy;
+  moveAxis(level, s, "y");
+  s.player.vx = vx;
+  s.player.vy = vy;
+  return s.deadTimer === 0;
+}
+
+function landOnPlatform(level: Level, s: SimState, previousY: number): boolean {
+  const p = s.player;
+  if (p.vy < 0) return false;
+  const box = playerBox(p);
+  const previousFeet = Math.floor(previousY / SUB) + PH;
+  const nextFeet = box.y + box.h;
+  for (const [index, platform] of (level.mechanics?.platforms ?? []).entries()) {
+    if (!platformSolid(platform, s.frame)) continue;
+    const current = platformPosition(platform, s.frame);
+    const previous = platformPosition(platform, s.frame - 1);
+    if (box.x + box.w <= current.x || box.x >= current.x + platform.w) continue;
+    if (previousFeet > previous.y + 1 || nextFeet < current.y) continue;
+    p.y = (current.y - PH) * SUB;
+    p.vy = 0;
+    p.onGround = true;
+    if (s.platform !== index) {
+      s.platform = index;
+      s.events |= EV_PLATFORM_RIDE;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -805,7 +875,7 @@ function rideZipline(level: Level, s: SimState, pressed: number, input: number):
   const p = s.player;
   if (s.zipCooldown > 0) s.zipCooldown--;
   if (s.zipline >= 0 && (pressed & IN_JUMP)) {
-    s.zipline = -1; s.zipCooldown = 20;
+    s.zipline = -1; s.zipCooldown = 20; s.platform = -1;
     p.vy = -C.jumpV; p.bombAvailable = true; p.dashAvailable = true;
     p.canCut = true; p.coyote = 0; s.events |= EV_JUMP;
     return false;
@@ -817,7 +887,7 @@ function rideZipline(level: Level, s: SimState, pressed: number, input: number):
       if (progress < 0 || progress >= (line.endX - line.x) * SUB) continue;
       const point = ziplinePoint(line, progress);
       if (Math.abs(p.y - point.y - 6 * SUB) > 12 * SUB) continue;
-      s.zipline = index; s.zipProgress = progress; p.dashTimer = 0; p.slideTimer = 0;
+      s.zipline = index; s.zipProgress = progress; s.platform = -1; p.dashTimer = 0; p.slideTimer = 0;
       p.crouched = false; p.canCut = false; p.vy = 0; break;
     }
   }
@@ -844,8 +914,9 @@ function hasExitChest(level: Level): boolean {
 function openChest(level: Level, s: SimState, chestId: number) {
   if (s.pendingChest >= 0 || (s.claimedChestMask & (1 << chestId)) !== 0) return;
   const levelIndex = Math.max(0, CAMPAIGN_LEVELS.findIndex(entry => entry.id === level.id));
-  const count = level.id === "khashmrita" ? 5 : 3;
-  const offer = rollOffer(CARD_SEASON_SEED, levelIndex, chestId, count, s.loadout, level.id === "khashmrita");
+  const bossReward = level.id === "khashmrita" || level.id === "solatri";
+  const count = bossReward ? 5 : 3;
+  const offer = rollOffer(CARD_SEASON_SEED, levelIndex, chestId, count, s.loadout, level.id === "solatri" ? "solatri" : bossReward);
   s.claimedChestMask |= 1 << chestId;
   s.chestX = Math.floor(s.player.x / SUB) + 5;
   s.chestY = Math.floor(s.player.y / SUB) + PH;
@@ -868,7 +939,7 @@ export function chooseChest(s: SimState, offerIndex: number) {
   if (!hadFallSave && cardStats(s.loadout).fallSave) s.fallSaveReady = true;
   s.pendingPicks.push(offerIndex);
   s.events |= EV_CARD_PICK;
-  const levelId = s.pendingOffer.length === 5 ? "khashmrita" : "";
+  const levelId = s.air ? "solatri" : s.boss ? "khashmrita" : "";
   const wanted = Math.min(chestPickCount(levelId, s.pendingChest), s.pendingOffer.length);
   if (s.pendingPicks.length >= wanted) {
     s.pendingChest = -1;
@@ -931,7 +1002,17 @@ export function step(level: Level, s: SimState, input: number): SimState {
   s.prevInput = input;
   if (s.finished) return s;
   s.frame += 1;
+  const phaseMask = activePlatformMask(level, s.frame);
+  if (phaseMask !== s.phaseMask) {
+    s.phaseMask = phaseMask;
+    s.events |= EV_PHASE;
+  }
   if (s.invuln > 0) s.invuln--;
+  if (level.aerial && s.air) {
+    stepAir(level, s, input);
+    if (s.finished && s.air.boss.phase === "defeated") openChest(level, s, 1);
+    return s;
+  }
 
   if (s.deadTimer > 0) {
     s.deadTimer -= 1;
@@ -941,7 +1022,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
       s.player.facing = facing;
       s.switchMask = s.checkpointSwitchMask;
       s.combatMask = s.checkpointCombatMask;
-      s.zipline = -1; s.zipProgress = 0; s.zipCooldown = 0;
+      s.zipline = -1; s.zipProgress = 0; s.zipCooldown = 0; s.platform = -1;
       s.enemies = spawnEnemies(collisionLevel(level, s.switchMask, s.combatMask));
       for (const enemy of s.enemies) if (enemy.arenaId !== undefined && (s.combatMask & (1 << enemy.arenaId))) enemy.state = "dead";
       s.shots = [];
@@ -977,7 +1058,9 @@ export function step(level: Level, s: SimState, input: number): SimState {
   const riding = rideZipline(level, s, pressed, input);
   if (!riding) {
   p.jumpBuffer = detached ? 0 : pressed & IN_JUMP ? C.buffer : Math.max(0, p.jumpBuffer - 1);
-  p.onGround = solidIn(level, offset(playerBox(p), 0, 1));
+  const carried = carryPlatformRider(level, s);
+  if (!carried && s.deadTimer > 0) return s;
+  p.onGround = solidIn(level, offset(playerBox(p), 0, 1)) || supportingPlatform(level, s) >= 0;
   if (p.onGround) {
     p.coyote = C.coyote;
     p.dashAvailable = true;
@@ -1077,15 +1160,17 @@ export function step(level: Level, s: SimState, input: number): SimState {
   }
 
   const wasGround = p.onGround;
+  const previousY = p.y;
   moveAxis(level, s, "x");
   if (s.deadTimer > 0) return s;
   const hitY = moveAxis(level, s, "y");
   if (s.deadTimer > 0) return s;
-  if (hitY && !wasGround && solidIn(level, offset(playerBox(p), 0, 1))) {
+  const platformLanding = !hitY && landOnPlatform(level, s, previousY);
+  if ((hitY || platformLanding) && !wasGround && (platformLanding || solidIn(level, offset(playerBox(p), 0, 1)))) {
     s.events |= EV_LAND;
     earthquake(level, s);
   }
-  if (hitY) s.quakeArmed = false;
+  if (hitY || platformLanding) s.quakeArmed = false;
   applyElectricDash(s);
   }
   if (s.deadTimer > 0) return s;
@@ -1095,7 +1180,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
     if (!tryFallSave(s)) die(s);
     return s;
   }
-  if (overlapsTile(level, b, "^", true) >= 0) {
+  if (overlapsTile(level, b, "^", true) >= 0 || overlapsTile(level, b, "L", true) >= 0) {
     if (!tryFallSave(s)) die(s);
     return s;
   }
@@ -1162,8 +1247,10 @@ export function step(level: Level, s: SimState, input: number): SimState {
     const members = s.enemies.filter(enemy => enemy.arenaId === gate.arenaId);
     if (members.length > 0 && members.every(enemy => enemy.state === "dead")) s.combatMask |= 1 << gate.arenaId;
   }
-  if (s.combatMask !== priorCombatMask && (level.id === "w2" || level.id === "w4")) openChest(level, s, 0);
-  if (s.pendingChest < 0 && p.onGround && !stageHits(level, playerBox(p), s.frame) && overlapsTile(level, playerBox(p), "^", true) < 0) {
+  const newlyCleared = s.combatMask & ~priorCombatMask;
+  if (level.id === "w2" && (newlyCleared & (1 << 2)) !== 0) openChest(level, s, 0);
+  if (level.id === "w2" && (newlyCleared & (1 << 4)) !== 0) openChest(level, s, 2);
+  if (s.pendingChest < 0 && p.onGround && !stageHits(level, playerBox(p), s.frame) && overlapsTile(level, playerBox(p), "^", true) < 0 && overlapsTile(level, playerBox(p), "L", true) < 0) {
     s.lastSafeX = p.x;
     s.lastSafeY = p.y;
   }
@@ -1175,8 +1262,9 @@ export function hashState(s: SimState): string {
   const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}:${e.aimX}:${e.aimY}:${e.hp ?? (e.kind === "brute" ? 2 : 1)}:${e.hurt ?? 0}`).join(";");
   const shots = s.shots.map((shot) => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}`).join(";");
   const playerShots = s.playerShots.map(shot => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}:${Number(shot.charged)}:${shot.hitEnemies.join(".")}`).join(";");
-  const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.loadout.join("."), s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
-  return s.boss ? `${hash},${hashBoss(s.boss)}` : hash;
+  const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.platform, s.phaseMask, s.loadout.join("."), s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
+  const withBoss = s.boss ? `${hash},${hashBoss(s.boss)}` : hash;
+  return s.air ? `${withBoss},${hashAir(s.air)}` : withBoss;
 }
 
 /** Number of whole fixed steps to run for an accumulated real-time budget (ms). */

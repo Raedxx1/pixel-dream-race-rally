@@ -1,20 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { BOSS_RULES, createBoss, updateBoss, bossNose, hashBoss } from "../game/boss";
+import { BOSS_RULES, EV_BOSS_DEFEAT, createBoss, updateBoss, bossNose, hashBoss } from "../game/boss";
 import { KHASHMRITA_TRIAL, WORLDS, CAMPAIGN_LEVELS } from "../game/level";
-import { chooseChest, createSim, step, hashState, SUB } from "../game/sim";
+import { chooseChest, createSim, step, hashState, SUB, EV_PHASE } from "../game/sim";
 import { InputRecorder, decodeRLE } from "../game/recorder";
 import { createCinematic, advanceCinematic, cinematicLine, recordGameplayStep } from "../game/bossCinematic";
 import { GAME_VERSION, assertCurrentGameVersion, verifySegment } from "../game/run";
 import bossReplay from "./fixtures/boss-replay.json";
 import world1Replay from "./fixtures/world-1-replay.json";
-import world2Replay from "./fixtures/world-2-replay.json";
 
 const arena = KHASHMRITA_TRIAL.boss;
 if (!arena) throw new Error("Missing boss arena");
 describe("Khashmrita boss encounter", () => {
   it("places only the first of the planned three bosses after world two for now", () => {
     expect(WORLDS.map(w => !!w.boss)).toEqual([false, false, false, false, false]);
-    expect(CAMPAIGN_LEVELS.map(w => w.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "w5"]);
+    expect(CAMPAIGN_LEVELS.map(w => w.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5"]);
   });
   it("never advances the timer or input recording during either cinematic", () => {
     for (const kind of ["intro", "defeat"] as const) {
@@ -93,11 +92,13 @@ describe("Khashmrita boss encounter", () => {
     expect(s.boss?.hp).toBe(0); expect(s.boss?.phase).toBe("defeated"); expect(s.deaths).toBe(0);
     expect(phases.has("sneeze")).toBe(true); expect(phases.has("leap")).toBe(true);
     for (const pick of bossReplay.exitPick) if (s.pendingChest >= 0) chooseChest(s, pick);
-    const first = verifySegment(CAMPAIGN_LEVELS[0]!, world1Replay, 0);
-    const second = verifySegment(CAMPAIGN_LEVELS[1]!, world2Replay, 1, first.loadout);
-    expect(verifySegment(world, bossReplay, 2, second.loadout).finishFrame).toBe(s.frame);
+    verifySegment(CAMPAIGN_LEVELS[0]!, world1Replay, 0);
+    expect(verifySegment(world, bossReplay, 2).finishFrame).toBe(s.frame);
+  });
+  it("does not mistake a desert phase change for the boss defeat jingle", () => {
+    expect(EV_PHASE & EV_BOSS_DEFEAT).toBe(0);
   });
   it("rejects recordings from the previous boss-free rules", () => {
-    expect(GAME_VERSION).toBe("11"); expect(() => assertCurrentGameVersion("10")).toThrow("تغيّرت قواعد اللعبة");
+    expect(GAME_VERSION).toBe("15"); expect(() => assertCurrentGameVersion("13")).toThrow("تغيّرت قواعد اللعبة");
   });
 });

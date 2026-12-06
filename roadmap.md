@@ -1,51 +1,23 @@
-# دريم بوم
-## نظام البطاقات والصناديق الرسمي
-- [x] التأكد من بقاء البطاقات عند انتقال المرحلة في التدريب والسبيد رن وإصلاح التدريب
-- [x] المرحلة 1: بطاقات حتمية، دروع، صناديق وقدرات مع اختبارات القبول
-- [x] المرحلة 2: تسجيل الاختيارات والتحقق عبر المراحل ورفع إصدار الإعادة
-- [x] المرحلة 3: فتح الصناديق واختيار البطاقات بسرعة على الكمبيوتر والجوال مع الأصوات
-- [x] المرحلة 4: عدادات الدروع والبطاقات وآثارها المرئية واختبار اللعب الكامل
-- [ ] تحريك جسم ويدي الشخصيات السبع للشحن والرمي بأنماط مختلفة دون إضافة تأثيرات أو تغيير القتال
-- [x] تحسين خلفية ساحة أبو خشم بقصر مفصل وستائر وفوانيس وبخور متحرك مع اختبار الكمبيوتر والجوال
-- [x] تحسين تحكم الجوال: لمس متعدد، عصا مرنة، أزرار أوضح وتخصيص الحجم والشفافية واليد، واختبار اللعب بالطول والعرض
-- [x] قائمة توقف عند Esc والخروج من ملء الشاشة أو الانتقال للخلفية، مع زر توقف وملء شاشة للجوال
-- [ ] فصل مواجهة أبوخشم بعد شاشة إنهاء الثانية، ثم متابعة الثالثة في التدريب والسبيد رن مع اختبار التوقيت والإعادة
-- [x] إضافة خشمريتا بعد العالم الثاني، برسوم الأفتار وحركات دخول وقتال وهزيمة وحوار حسب الشخصية
-- [x] إيقاف المؤقت أثناء المشاهد ومنع تخطي المشهد الأول، واختبار القتال وإعادة الجولة والكمبيوتر والجوال
-- [x] جعل القفز المتكرر بين الجدران إلزاميًا للوصول لأزرار جميع العوالم واختبار إنهائها
-- [x] تحسين شكل وحركة شحن الليزر وضغط الأزرار وفتح البوابات مع الحفاظ على وضوح الاصطدام
-- [x] تنويع خلفية وأرضية وأسلوب كل عالم بدل تكرار المقاطع مع زيادة السرعة
-- [x] تقصير العوالم لترك مساحة زمنية للبوسات لاحقًا وزيادة حضور الأعداء
-- [x] ضبط العوالم بطول متوسط يزيد باعتدال حسب الصعوبة بعد ملاحظة المستخدم أن الاختصار كان مبالغًا
-- [x] إضافة حركة تعلق وانزلاق بالحبل لكل شخصية عبر الرسام المشترك
-- [x] تخفيف توقفات العالم الأخير وإضافة حبال انزلاق سريعة
-- [x] إضافة باب يتطلب قتل وحوش المنطقة في عالمين فقط واختبار إعادة جميع العوالم
-- [x] إعادة بناء تدرج صعوبة العوالم الخمسة مع ليزرات ومناشير وأزرار وبوابات ومسارات إلزامية وباركور فوق الأشواك
-- [x] تحسين طابع العوالم البصري بأطلال وأقواس وإضاءة وأجهزة تحديات أوضح
-- [x] اختبار إنهاء العوالم الخمسة دون موت وإعادة الجولات، واختبار الأزرار والبوابات، ومراجعة اللعب واختيار المراحل على الكمبيوتر والجوال
-- [x] تحسين شكل هجمات الأعداء وتوقيتها والتصويب وتفادي الضربات واختبارها
-- [x] إضافة حركات الجدار وزحلقة الكروتش والداش والقفز والهبوط والتوقف لكل الشخصيات دون تغيير اللعب
-- [x] إعادة تصميم الأعداء وحركاتهم دون تغيير قواعد القتال
-- [x] تحسين ملامح الشخصيات من الصور الأصلية وحركاتها، بما فيها الشخصية الرئيسية
-- [x] M0 الخطة والتصميم
-- [x] تغيير اسم اللعبة المبدئي في الخطة إلى «اكس دريم مومب»
-- [x] إدراج شرط متابعة القناة وأهلية جميع الدول بدون عمر محدد في M0
-- [x] تحديث موعد أول منافسة إلى 15 ديسمبر 2026 مبدئيًا مع إمكانية التأجيل
-- [ ] تحديد ساعة الإغلاق وطريقة إثبات متابعة القناة — مؤجلان إلى مرحلة المنافسة، ولا يمنعان M1
-- [x] M1 المحرك والحركة (غرفة تجربة قابلة للعب)
-- [ ] M2 الرسوم والأصوات
-- [x] M3 العوالم: خمس مراحل + طور سبيد رن كامل + طور تدريب
-- [x] M4 الحسابات والمتصدرين: اسم وصورة رمزية، تسجيل فيديو تلقائي للسبيد رن، حفظ الجولة والتحقق منها، وقائمة كل اللاعبين المعتمدين
-- [x] M5 الحماية والإدارة: لا تظهر النتيجة للعموم إلا بعد قبول مشرف، مع فيديو للمراجعة وسجل للقرارات
-- [ ] تعيين أول مشرف للحساب الذي أرسله المستخدم — بانتظار تسجيل الحساب من صفحة الدخول
-- [ ] اختبار رفع جولة كاملة وقبولها من حساب حقيقي — بعد تسجيل أول حساب وتعيين المشرف
-- [ ] M6 الجوال والتحسينات
-- [ ] M7 النشر والمراجعة
+# Solatri Aerial Boss Fight Roadmap
 
-M1–M7 مراحل لاحقة، لا تبدأ قبل أن يطلب المستخدم «كمل» بعد كل مرحلة.
-
-## تحسين عمق اللعب
-- [x] فصل الضربة البعيدة عن زر الضرب العادي والمشحون، وتحسين تأثيراتها وحركات الشخصيات السبع واختبارها
-- [x] مقذوف سريع وضربة مشحونة قاضية مع رسوم وصوت وتحكم الجوال
-- [ ] تحسين القفزة المفردة وقوة الوحوش وتنوع مسارات العوالم
-- [x] تحديث واختبار الإعادات والتحقق من اللعب على الكمبيوتر والجوال
+- [x] Phase 1: Aerial engine (`src/game/air.ts`), `SimState.air`, `Level.aerial`, `SOLATRI_TRIAL` after `w4` in `CAMPAIGN_LEVELS` & `PRACTICE_LEVELS`, `GAME_VERSION` bump, `run.ts` 7 segments
+- [x] Phase 2: Solatri boss state & attacks (`src/game/airBoss.ts`) — Phases 1/2/3, Overheat, Mega-Rocket, phase checkpoints, taunts, tuning
+- [x] Phase 3: Pixel art & animation (`src/game/airArt.ts`) — Solatri poses/expressions, Thunder Rig + damage, 7 character planes + cockpit heads + animations
+- [x] Phase 4: Scenery, renderer, HUD, controls, touch (`src/game/airScenery.ts`, `src/game/airRender.ts`, `render.ts`, `touchControls.ts`, `GameCanvas.tsx`)
+- [x] Phase 5: Story scenes (`bossCinematic.ts` generalized for `khashmrita` | `solatri`, 6 intro lines + 4 defeat lines, portraits, staging)
+- [x] Phase 6: Boss music & stingers (`audio.ts` 16th-note boss sequencer, `solatri_intro`/`p1`/`p2`/`p3`/`outro`, cached noise buffers, stingers)
+- [x] Phase 7: Verification tests (`src/test/air.test.ts`, update existing campaign count tests, run full vitest suite & verify build)
+- [x] Polish Solatri's silhouette, expressions, attack poses, damage states, and mechanical animation without changing simulation rules
+- [x] Give all seven aircraft distinct silhouettes and reuse each character's real head art in the cockpit; complete banking, braking, recoil, dodge, spawn, crash, and victory motion
+- [x] Inspect the intro, live fight, and defeat scene in the browser at desktop and mobile sizes
+- [x] Update the stale game-version assertion and run the relevant regression tests
+- [x] Add distinct animated pixel art for player gunfire and the charged rocket without changing collision or replay rules
+- [x] Differentiate Solatri's slugs, shrapnel, homing missiles, rocket pods, bombs, mines, and Mega-Rocket; preserve shootable outlines
+- [x] Verify projectile art in live combat and an isolated animation sheet, then run regression tests and inspect build logs
+- [x] Separate player and boss projectile visual languages: cyan energy and twin plasma jets versus warm metallic military ordnance
+- [x] Recheck the contrasting designs in live combat and run regression checks
+- [x] Delay stage/run completion until the boss outro ends in practice and speedrun; verify dialogue and transition controls
+- [x] Add Solatri's higher-tier five-card reward with two picks, preserve outro order, and verify replay and next-stage carryover
+- [x] Fix Solatri background motion and verify continuous scrolling in dialogue, combat, and reduced-motion mode
+- [x] Smooth Solatri scenery drift and make flags scroll with the skyline while waving; verify desktop and mobile
+- [x] Fix distant stage sound spam in Neon Desert; test nearby cues and verify entry, pause, resume, and music in live play

@@ -34,6 +34,7 @@ use the editor.
 - Render an edge-to-edge, aspect-aware viewport at display density with unsmoothed sprites; adapt camera, aim and video fitting without changing replay rules.
 - Use CAMPAIGN_LEVELS for play and verification: the boss is a separate replay after world two. boss.ts owns combat/hash state; cinematics and rendering are untimed. Pause recording and simulation together during scenes.
 - Cinematic dialogue uses an explicit line index advanced by click or fresh confirm presses; elapsed time animates visuals only, preventing reading speed from changing the replay clock.
+- Finalize stage/run completion only after the boss outro clears; keep play active during the scene so controls, animation, and untimed recording remain consistent in both modes.
 - Enemy visuals use pure pixel painters and browser-cached canvases; render state and facing from the simulation without external sprite downloads or changes to combat rules.
 - Enemy attacks share ENEMY_COMBAT timings, punch geometry and locked aim from the integer simulation; terrain checks and active parries keep visible warnings faithful to collision. Bump GAME_VERSION when replay rules change and reject recording rows from older versions rather than reinterpreting them.
 - Add cosmetic characters through the existing pure skin registry and pixel painters; shared eight-phase sprite caching and pose selection integrate previews and gameplay for every character, including the original, without changing simulation rules.
@@ -55,8 +56,12 @@ use the editor.
 - World scenery palettes are CSS semantic painter tokens read lazily by the browser renderer; cached pointed arches and stage ornamentation never enter replay rules.
 - StageAnimation tracks switch activation in renderer-owned history; visual dissolves open collision immediately and reset on replay restart, with stage colors sourced from CSS painter tokens.
 - Audio lives in src/game/audio.ts (WebAudio synth, one track per ThemeId + menu); GameCanvas maps sim event flags to sfx so audio never touches the sim.
+- StageAudio filters ambient platform/plume cues by player proximity and spaces platform cues; it reads stage timing without changing simulation or replay events to prevent distant cycles from flooding audio.
+- Boss exit rewards use shared chest rules and follow the outro so both play modes and replay agree.
 - The old bomb button is now a mid-air double jump on the jump key (EV_BOMB still marks it); bombWall heights rely on C.bombV.
 - Official runs require an authenticated profile, a server-created run and canvas video; replay every campaign entry before marking pending.
 - Approved results are public one-per-player; pending videos are private to their owner and reviewers, and moderator decisions go through the transactional review_speedrun RPC with audit history.
 
 - Combat state stays in sim; painters only read it.
+- Aerial scenery uses renderer-owned elapsed time shared by dialogue and combat; pause freezes it, and reduced motion keeps gentle drift without flashes. This prevents simulation pauses or scene changes from freezing or jumping the background.
+- Keep aerial scenery positions fractional, building details locally anchored, and flags on the skyline loop with independent cloth waves; this avoids pixel-step judder and flickering details without altering replay rules.

@@ -5,7 +5,7 @@ import { createSim, hashState } from "../game/sim";
 
 describe("cosmetic stage history", () => {
   it("tracks activation without changing gameplay state", () => {
-    const level = WORLDS[0];
+    const level = WORLDS[3];
     if (!level) throw new Error("Missing world");
     const state = createSim(level);
     const hash = hashState(state);
@@ -18,7 +18,7 @@ describe("cosmetic stage history", () => {
     expect(hashState(state)).toBe(hash);
   });
   it("clears activation on checkpoint rollback and replay restart", () => {
-    const level = WORLDS[0];
+    const level = WORLDS[3];
     if (!level) throw new Error("Missing world");
     const animation = new StageAnimation();
     animation.sample(level, 20, 0);

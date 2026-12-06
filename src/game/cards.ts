@@ -142,11 +142,25 @@ export function rollOffer(
   chestId: number,
   count: number,
   loadout: readonly number[],
-  bossChest = false,
+  bossChest: boolean | "solatri" = false,
 ): number[] {
   const random = mulberry32((seed ^ Math.imul(levelIndex + 1, 0x9e3779b1) ^ Math.imul(chestId + 11, 0x85ebca6b)) | 0);
   const picked = new Set<number>();
   const offer: number[] = [];
+  if (bossChest === "solatri") {
+    // Offer the highest eligible tiers first; never downgrade while a higher card is available.
+    for (const rarity of ["legendary", "epic", "rare", "common"] as const) {
+      const candidates = CARD_DEFS.flatMap((card, index) =>
+        card.rarity === rarity && (loadout[index] ?? 0) < card.maxStacks ? [index] : [],
+      );
+      while (candidates.length > 0 && offer.length < count) {
+        const [index] = candidates.splice(Math.floor(random() * candidates.length), 1);
+        if (index !== undefined) offer.push(index);
+      }
+      if (offer.length === count) break;
+    }
+    return offer;
+  }
   const weights = bossChest ? BOSS_WEIGHTS : NORMAL_WEIGHTS;
   while (offer.length < count) {
     let rarity = 0;
@@ -173,7 +187,7 @@ export function rollOffer(
 }
 
 export function chestPickCount(levelId: string, chestId: number): number {
-  return levelId === "khashmrita" && chestId === 1 ? 2 : 1;
+  return (levelId === "khashmrita" || levelId === "solatri") && chestId === 1 ? 2 : 1;
 }
 
 export function cardValueText(index: number, loadout: readonly number[]): string {

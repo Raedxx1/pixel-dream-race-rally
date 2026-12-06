@@ -21,6 +21,21 @@ function enemyAt(x: number, y: number): Enemy {
 }
 
 describe("official roguelike cards", () => {
+  it("gives Solatri five unique higher-tier cards: both legendaries and three epics", () => {
+    const offer = rollOffer(CARD_SEASON_SEED, 5, 1, 5, emptyLoadout(), "solatri");
+    expect(offer).toEqual(rollOffer(CARD_SEASON_SEED, 5, 1, 5, emptyLoadout(), "solatri"));
+    expect(new Set(offer).size).toBe(5);
+    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "legendary")).toHaveLength(2);
+    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "epic")).toHaveLength(3);
+  });
+
+  it("uses the highest remaining Solatri cards when higher-tier cards are maxed", () => {
+    const loadout = CARD_DEFS.map(card => card.rarity === "legendary" ? 2 : 0);
+    const offer = rollOffer(CARD_SEASON_SEED, 5, 1, 5, loadout, "solatri");
+    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "epic")).toHaveLength(4);
+    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "rare")).toHaveLength(1);
+    expect(offer.every(index => (loadout[index] ?? 0) < 2)).toBe(true);
+  });
   it("uses a stable seed, unique offers and exact rarity tables", () => {
     const a = rollOffer(CARD_SEASON_SEED, 1, 0, 3, emptyLoadout());
     expect(a).toEqual(rollOffer(CARD_SEASON_SEED, 1, 0, 3, emptyLoadout()));
@@ -101,7 +116,7 @@ describe("official roguelike cards", () => {
   it("freezes an arena chest and never reopens a claimed chest after death", () => {
     const world = WORLDS[1]!;
     const s = createSim(world);
-    for (const enemy of s.enemies) if (enemy.arenaId === 0) enemy.state = "dead";
+    for (const enemy of s.enemies) if (enemy.arenaId === 2) enemy.state = "dead";
     step(world, s, 0);
     expect(s.pendingChest).toBe(0); expect(s.pendingOffer).toHaveLength(3);
     const frame = s.frame;

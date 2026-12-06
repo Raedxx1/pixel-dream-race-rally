@@ -40,6 +40,7 @@ import { ENEMY_PALETTE } from "./enemyArt";
 import { drawStage } from "./stageRender";
 import { StageAnimation } from "./stageAnimation";
 import { drawBossArena, drawBossCinematic, drawBossHud } from "./bossRender";
+import { drawAirBattle, drawSolatriCinematic } from "./airRender";
 import type { BossCinematic } from "./bossCinematic";
 import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "./boss";
 import { CARD_DEFS, cardStats } from "./cards";
@@ -494,6 +495,7 @@ export class Renderer {
   animation = new PlayerAnimation();
   stageAnimation = new StageAnimation();
   reducedMotion = false;
+  sceneryFrame = 0;
   stars: { x: number; y: number; s: number; p: number }[] = [];
   embers: { x: number; y: number; v: number; p: number }[] = [];
   assets: {
@@ -667,9 +669,19 @@ export class Renderer {
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D, level: Level, s: SimState) {
+  draw(ctx: CanvasRenderingContext2D, level: Level, s: SimState, elapsedMs = 1000 / 60) {
     const VIEW_W = this.viewWidth;
     const VIEW_H = this.viewHeight;
+    if (level.aerial && s.air) {
+      this.t += 1;
+      this.sceneryFrame += Math.max(0, elapsedMs) * 60 / 1000;
+      if (this.cinematic) {
+        drawSolatriCinematic(ctx, this.cinematic, this.skin.id, this.reducedMotion, VIEW_W, VIEW_H, this.sceneryFrame);
+      } else {
+        drawAirBattle(ctx, s, s.air, this.skin.id, VIEW_W, VIEW_H, this.reducedMotion, this.sceneryFrame);
+      }
+      return;
+    }
     if (!this.assets) this.init();
     const A0 = this.assets;
     if (!A0) return;
@@ -877,6 +889,21 @@ export class Renderer {
           const pulse = 0.15 + 0.1 * Math.sin(t / 10 + tx);
           ctx.fillStyle = `rgba(255,61,90,${pulse})`;
           ctx.fillRect(x, y + 4, TILE, TILE - 4);
+        } else if (c === "L") {
+          const surface = y + TILE / 2;
+          ctx.fillStyle = "#7a1a35";
+          ctx.fillRect(x, surface, TILE, TILE / 2);
+          ctx.fillStyle = "#ff5a26";
+          ctx.fillRect(x, surface + 2, TILE, TILE / 2 - 2);
+          ctx.fillStyle = "#ffb347";
+          const wave = Math.round(Math.sin(t / 5 + tx) * 2);
+          ctx.fillRect(x, surface + wave, TILE, 2);
+          ctx.fillStyle = "#ffe066";
+          ctx.fillRect(x + ((t + tx * 3) % 12), surface - 2 - ((t + tx) % 4), 2, 2);
+          ctx.globalAlpha = 0.25;
+          ctx.fillStyle = "#ff5a26";
+          ctx.fillRect(x - 1, surface - 4, TILE + 2, 4);
+          ctx.globalAlpha = 1;
         } else if (c === "S") {
           const comp = this.springAnim > 0 && Math.abs(px + PW / 2 - (x + 8)) < 20 ? Math.max(0, this.springAnim - 6) : 0;
           const ext = this.springAnim > 0 ? Math.min(6, this.springAnim) : 0;

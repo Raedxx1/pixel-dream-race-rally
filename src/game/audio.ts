@@ -44,12 +44,80 @@ const TRACKS: Record<ThemeId | "menu", Track> = {
 
 const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
+export type BossTrackId = "solatri_intro" | "solatri_p1" | "solatri_p2" | "solatri_p3" | "solatri_outro";
+export type MusicId = ThemeId | "menu" | BossTrackId;
+
+export interface BossTrack {
+  id: BossTrackId;
+  bpm: number;
+  root: number; // midi
+  lengthSteps: number; // multiple of 16
+  leadWave: OscillatorType;
+  lead: readonly (readonly [number, number, number])[]; // [step, semitone, lenSteps]
+  bassRoots: readonly number[]; // per bar (4 bars)
+  arp?: readonly number[]; // semitones on 16th notes
+  doubleHats?: boolean;
+  octaveLead?: boolean;
+}
+
+const SOLATRI_HOOK_MINOR: readonly (readonly [number, number, number])[] = [
+  // Bar 1
+  [0, 12, 2], [2, 12, 2], [4, 15, 4], [8, 14, 2], [10, 12, 2], [12, 10, 4],
+  // Bar 2
+  [16, 7, 2], [18, 10, 2], [20, 12, 2], [22, 15, 2], [24, 19, 4], [28, 17, 2], [30, 15, 2],
+  // Bar 3
+  [32, 12, 2], [34, 12, 2], [36, 15, 4], [40, 17, 2], [42, 15, 2], [44, 14, 4],
+  // Bar 4
+  [48, 12, 2], [50, 14, 2], [52, 15, 2], [54, 17, 2], [56, 19, 4], [60, 17, 2], [62, 19, 2],
+];
+
+const SOLATRI_HOOK_MAJOR: readonly (readonly [number, number, number])[] = SOLATRI_HOOK_MINOR.map(
+  ([st, semi, len]) => [st, semi === 15 ? 16 : semi === 10 ? 11 : semi, len] as const,
+);
+
+export const BOSS_TRACKS: Record<BossTrackId, BossTrack> = {
+  solatri_intro: {
+    id: "solatri_intro", bpm: 88, root: 57, lengthSteps: 64, leadWave: "triangle",
+    lead: [[0, 12, 4], [8, 15, 4], [16, 14, 4], [24, 12, 4], [32, 12, 4], [40, 15, 4], [48, 19, 6], [56, 17, 6]],
+    bassRoots: [0, -4, -2, -5],
+  },
+  solatri_p1: {
+    id: "solatri_p1", bpm: 156, root: 57, lengthSteps: 64, leadWave: "square",
+    lead: SOLATRI_HOOK_MINOR,
+    bassRoots: [0, -4, -2, 0],
+  },
+  solatri_p2: {
+    id: "solatri_p2", bpm: 164, root: 59, lengthSteps: 64, leadWave: "square",
+    lead: SOLATRI_HOOK_MINOR,
+    bassRoots: [0, -4, -2, -5],
+    arp: [0, 3, 7, 12],
+    doubleHats: true,
+  },
+  solatri_p3: {
+    id: "solatri_p3", bpm: 172, root: 61, lengthSteps: 64, leadWave: "square",
+    lead: SOLATRI_HOOK_MINOR,
+    bassRoots: [0, -4, -2, -5],
+    arp: [0, 3, 7, 12, 15, 12, 7, 3],
+    doubleHats: true,
+    octaveLead: true,
+  },
+  solatri_outro: {
+    id: "solatri_outro", bpm: 120, root: 57, lengthSteps: 64, leadWave: "triangle",
+    lead: SOLATRI_HOOK_MAJOR,
+    bassRoots: [0, -4, -2, 0],
+  },
+};
+
 class GameAudio {
   private ctx: AudioContext | null = null;
   private musicGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private settings: AudioSettings = { ...DEFAULT_AUDIO };
   private track: Track | null = null;
+  private bossTrack: BossTrack | null = null;
+  private pendingBossTrack: BossTrack | null = null;
+  private ducked = false;
+  private noiseCache = new Map<number, AudioBuffer>();
   private stepIdx = 0;
   private nextTime = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -80,13 +148,38 @@ class GameAudio {
   }
 
   private apply() {
-    if (this.musicGain) this.musicGain.gain.value = this.settings.music * 0.18;
+    if (this.musicGain) this.musicGain.gain.value = this.settings.music * 0.18 * (this.ducked ? 0.7 : 1);
     if (this.sfxGain) this.sfxGain.gain.value = this.settings.sfx * 0.35;
   }
 
-  playMusic(id: ThemeId | "menu") {
-    const t = TRACKS[id];
-    if (this.track === t) return;
+  setDuck(ducked: boolean) {
+    if (this.ducked === ducked) return;
+    this.ducked = ducked;
+    this.apply();
+  }
+
+  playMusic(id: MusicId) {
+    if (id in BOSS_TRACKS) {
+      const bt = BOSS_TRACKS[id as BossTrackId];
+      if (this.bossTrack === bt && !this.pendingBossTrack) return;
+      // Bar-aligned switch between combat phases (p1 <-> p2 <-> p3)
+      if (this.bossTrack && (id === "solatri_p2" || id === "solatri_p3") && this.bossTrack.id.startsWith("solatri_p")) {
+        this.pendingBossTrack = bt;
+        return;
+      }
+      this.track = null;
+      this.bossTrack = bt;
+      this.pendingBossTrack = null;
+      this.stepIdx = 0;
+      if (!this.ctx) return;
+      this.nextTime = this.ctx.currentTime + 0.05;
+      if (!this.timer) this.timer = setInterval(() => this.schedule(), 50);
+      return;
+    }
+    const t = TRACKS[id as ThemeId | "menu"];
+    if (this.track === t && !this.bossTrack) return;
+    this.bossTrack = null;
+    this.pendingBossTrack = null;
     this.track = t;
     this.stepIdx = 0;
     if (!this.ctx) return;
@@ -96,14 +189,21 @@ class GameAudio {
 
   stopMusic() {
     this.track = null;
+    this.bossTrack = null;
+    this.pendingBossTrack = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
   private schedule() {
     const ctx = this.ctx;
+    if (!ctx || !this.musicGain) return;
+    if (this.bossTrack) {
+      this.scheduleBoss(ctx, this.musicGain);
+      return;
+    }
     const t = this.track;
-    if (!ctx || !t || !this.musicGain) return;
+    if (!t) return;
     const stepDur = 60 / t.bpm / 2; // eighth notes
     if (this.nextTime < ctx.currentTime) this.nextTime = ctx.currentTime + 0.02;
     while (this.nextTime < ctx.currentTime + 0.2) {
@@ -116,6 +216,51 @@ class GameAudio {
       }
       if (i % 4 === 0) this.noise(this.musicGain, this.nextTime, 0.06, 0.35, 120); // kick-ish
       if (i % 4 === 2) this.noise(this.musicGain, this.nextTime, 0.04, 0.2, 4000); // hat
+      this.nextTime += stepDur;
+      this.stepIdx++;
+    }
+  }
+
+  private scheduleBoss(ctx: AudioContext, out: GainNode) {
+    if (!this.bossTrack) return;
+    if (this.nextTime < ctx.currentTime) this.nextTime = ctx.currentTime + 0.02;
+    while (this.nextTime < ctx.currentTime + 0.2 && this.bossTrack) {
+      if (this.pendingBossTrack && this.stepIdx % 16 === 0) {
+        this.bossTrack = this.pendingBossTrack;
+        this.pendingBossTrack = null;
+        this.stepIdx = 0;
+      }
+      const bt = this.bossTrack;
+      const stepDur = 60 / bt.bpm / 4; // 16th-note grid
+      const s = this.stepIdx % bt.lengthSteps;
+      const bar = Math.floor(s / 16);
+      const inBar = s % 16;
+      // Lead events
+      for (const [evStep, semi, len] of bt.lead) {
+        if (evStep === s) {
+          const f = hz(bt.root + semi);
+          this.note(out, bt.leadWave, f, this.nextTime, stepDur * len * 0.9, 0.42);
+          if (bt.octaveLead) this.note(out, "triangle", f * 2, this.nextTime, stepDur * len * 0.8, 0.2);
+        }
+      }
+      // Driving 8th bass with octave jump on off-beats
+      if (inBar % 2 === 0) {
+        const rootOff = bt.bassRoots[bar % bt.bassRoots.length] ?? 0;
+        const oct = inBar % 4 === 2 ? 0 : -12;
+        this.note(out, "triangle", hz(bt.root + rootOff + oct), this.nextTime, stepDur * 1.7, 0.72);
+      }
+      // 16th arp in p2/p3
+      if (bt.arp && bt.arp.length > 0) {
+        const aSemi = bt.arp[s % bt.arp.length] ?? 0;
+        this.note(out, "square", hz(bt.root + aSemi + 12), this.nextTime, stepDur * 0.65, 0.16);
+      }
+      // Drums (skip heavy drums on intro)
+      if (bt.id !== "solatri_intro") {
+        if (inBar === 0 || inBar === 6 || inBar === 10) this.noise(out, this.nextTime, 0.06, 0.45, 110);
+        if (inBar === 4 || inBar === 12) this.noise(out, this.nextTime, 0.07, 0.35, 1400);
+        if (bt.doubleHats || inBar % 2 === 0) this.noise(out, this.nextTime, 0.03, 0.14, 4800);
+        if (inBar === 14) this.noise(out, this.nextTime, 0.08, 0.18, 3600);
+      }
       this.nextTime += stepDur;
       this.stepIdx++;
     }
@@ -140,9 +285,14 @@ class GameAudio {
     const ctx = this.ctx;
     if (!ctx) return;
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const bucket = Math.max(256, Math.min(24000, Math.round(len / 256) * 256));
+    let buf = this.noiseCache.get(bucket);
+    if (!buf) {
+      buf = ctx.createBuffer(1, bucket, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < bucket; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / bucket);
+      this.noiseCache.set(bucket, buf);
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const f = ctx.createBiquadFilter();
@@ -154,7 +304,7 @@ class GameAudio {
     src.start(at);
   }
 
-  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill" | "shot" | "charge" | "finisher" | "chestOpen" | "cardFlip" | "rareReveal" | "legendary" | "cardPick" | "shield" | "earthquake" | "fallSave") {
+  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill" | "shot" | "charge" | "finisher" | "chestOpen" | "cardFlip" | "rareReveal" | "legendary" | "cardPick" | "shield" | "earthquake" | "fallSave" | "phase" | "platform" | "plume" | "airGun" | "airRocket" | "airBlastSm" | "airBlastMd" | "airBlastLg" | "airPhase" | "airOverheat" | "airSiren" | "airLaser" | "airDefeat") {
     const ctx = this.ctx;
     const out = this.sfxGain;
     if (!ctx || !out || this.settings.sfx === 0) return;
@@ -220,6 +370,16 @@ class GameAudio {
       case "spring":
         this.note(out, "triangle", 300, t, 0.25, 0.7, 1200);
         break;
+      case "phase":
+        this.note(out, "square", 520, t, 0.07, 0.16, 780);
+        break;
+      case "platform":
+        this.note(out, "triangle", 220, t, 0.09, 0.18, 330);
+        break;
+      case "plume":
+        this.noise(out, t, 0.16, 0.24, 500);
+        this.note(out, "sawtooth", 90, t, 0.16, 0.2, 180);
+        break;
       case "checkpoint":
         this.note(out, "square", 784, t, 0.08, 0.4);
         this.note(out, "square", 1046, t + 0.08, 0.15, 0.4);
@@ -239,6 +399,43 @@ class GameAudio {
         this.noise(out, t, 0.075, 0.18, 2200);
         this.note(out, "triangle", 520, t, 0.11, 0.48, 780);
         this.note(out, "square", 880, t + 0.045, 0.12, 0.2, 1320);
+        break;
+      case "airGun":
+        this.note(out, "square", 760, t, 0.04, 0.16, 380);
+        break;
+      case "airRocket":
+        this.noise(out, t, 0.22, 0.55, 1100);
+        this.note(out, "sawtooth", 220, t, 0.22, 0.4, 540);
+        break;
+      case "airBlastSm":
+        this.noise(out, t, 0.14, 0.4, 900);
+        break;
+      case "airBlastMd":
+        this.noise(out, t, 0.26, 0.65, 650);
+        this.note(out, "square", 150, t, 0.2, 0.35, 55);
+        break;
+      case "airBlastLg":
+        this.noise(out, t, 0.42, 0.85, 420);
+        this.note(out, "sawtooth", 120, t, 0.36, 0.5, 36);
+        break;
+      case "airPhase":
+        this.note(out, "sawtooth", 330, t, 0.12, 0.4, 660);
+        this.note(out, "square", 440, t + 0.12, 0.2, 0.45, 880);
+        break;
+      case "airOverheat":
+        this.noise(out, t, 0.35, 0.35, 2400);
+        break;
+      case "airSiren":
+        this.note(out, "sawtooth", 520, t, 0.22, 0.35, 780);
+        this.note(out, "sawtooth", 780, t + 0.22, 0.22, 0.35, 520);
+        break;
+      case "airLaser":
+        this.noise(out, t, 0.2, 0.5, 1800);
+        this.note(out, "sawtooth", 980, t, 0.22, 0.4, 240);
+        break;
+      case "airDefeat":
+        [440, 415, 392, 349].forEach((f, i) => this.note(out, "triangle", f, t + i * 0.14, 0.16, 0.45));
+        this.note(out, "sine", 880, t + 0.6, 0.32, 0.25, 320);
         break;
     }
   }

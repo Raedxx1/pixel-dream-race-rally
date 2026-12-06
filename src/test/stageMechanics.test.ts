@@ -14,12 +14,9 @@ function arena(): Level {
 }
 
 describe("stage challenges", () => {
-  it("keeps distinct compact worlds without multiplying the finale length", () => {
-    expect(WORLDS.map(l => l.difficulty)).toEqual([1, 2, 3, 4, 5]);
-    expect(WORLDS.map(l => l.mechanics?.switches.length)).toEqual([1, 1, 1, 1, 1]);
-    expect(WORLDS.map(l => l.mechanics?.lasers.length)).toEqual([0, 3, 2, 4, 0]);
-    for (const world of WORLDS) expect(world.width).toBeLessThanOrEqual(290);
-    expect(WORLDS.map(world => world.width)).toEqual([165, 191, 206, 219, 252]);
+  it("keeps five distinct hand-authored signatures", () => {
+    expect(WORLDS.map(level => level.difficulty)).toEqual([1, 2, 3, 4, 5]);
+    expect(WORLDS.map(level => level.mechanics?.switches.length)).toEqual([0, 0, 0, 1, 0]);
   });
   it("keeps all five complete maps and their goals within the builder capacity", () => {
     for (const world of WORLDS) {
@@ -29,29 +26,22 @@ describe("stage challenges", () => {
       expect(world.width).toBeLessThanOrEqual(1024);
     }
   });
-  it("requires climbing an eleven-tile wall shaft to each gate switch", () => {
-    for (const world of WORLDS) for (const button of world.mechanics?.switches ?? []) {
-      expect(button.y).toBe(56);
-      const start = Math.floor(button.x / 16) - 10;
-      expect(world.tiles[12]?.[start + 4]).toBe("#");
-      expect(world.tiles[13]?.[start + 4]).toBe(".");
-      expect(world.tiles[4]?.[start + 8]).toBe("#");
-      expect(world.tiles[14]?.slice(start + 5, start + 8)).toBe("...");
-      const gate = world.mechanics?.gates.find(item => item.requires === (1 << button.id));
-      expect(gate?.y).toBe(0);
-      expect(gate?.h).toBe(240);
-    }
+  it("uses a moving-platform foundry switch only in the reactor", () => {
+    const world = WORLDS[3]!;
+    expect(world.mechanics?.switches).toHaveLength(1);
+    expect(world.mechanics?.platforms?.some(platform => platform.path && platform.path.endY !== platform.y)).toBe(true);
+    expect(world.mechanics?.gates).toHaveLength(1);
   });
-  it("gives the finale two fast ziplines and no waiting laser halls or combat seals", () => {
-    const world = WORLDS[4];
-    if (!world) throw new Error("Missing finale");
-    expect(world.mechanics?.ziplines).toHaveLength(2);
+  it("makes the finale a spring world without ropes, beams or combat seals", () => {
+    const world = WORLDS[4]!;
+    expect(world.tiles.join("")).toContain("S");
+    expect(world.mechanics?.ziplines).toHaveLength(0);
     expect(world.mechanics?.lasers).toHaveLength(0);
-    expect(world.mechanics?.gates.filter(gate => gate.arenaId !== undefined)).toHaveLength(0);
+    expect(world.mechanics?.gates).toHaveLength(0);
   });
-  it("limits mandatory two-enemy combat rooms to arcade and factory", () => {
-    expect(WORLDS.map(world => world.mechanics?.gates.filter(gate => gate.arenaId !== undefined).length)).toEqual([0, 1, 0, 1, 0]);
-    for (const world of WORLDS) expect(createSim(world).enemies).toHaveLength(4);
+  it("limits five varied combat arenas and 22 enemies to arcade", () => {
+    expect(WORLDS.map(world => world.mechanics?.gates.filter(gate => gate.arenaId !== undefined).length)).toEqual([0, 5, 0, 0, 0]);
+    expect(createSim(WORLDS[1]!).enemies).toHaveLength(22);
   });
   it("keeps every laser off window at least 22 steps and warns for 18", () => {
     for (const world of WORLDS) for (const beam of world.mechanics?.lasers ?? []) {

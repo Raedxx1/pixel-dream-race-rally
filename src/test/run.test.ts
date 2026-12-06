@@ -4,7 +4,7 @@ import { IN_RIGHT } from "@/game/input";
 import { WORLDS, type Level } from "@/game/level";
 import { encodeRLE } from "@/game/recorder";
 import { chooseChest, createSim, hashState, step } from "@/game/sim";
-import { MAX_LEVEL_FRAMES, verifySegment, verifySpeedrun } from "@/game/run";
+import { assertCurrentGameVersion, MAX_LEVEL_FRAMES, verifySegment, verifySpeedrun } from "@/game/run";
 
 const tinyGoal: Level = {
   id: "tiny",
@@ -26,6 +26,10 @@ function runFrames(level: Level, frames: number[]) {
 }
 
 describe("official run verification", () => {
+  it("rejects version 14 recordings instead of reinterpreting the new Solatri reward", () => {
+    expect(() => assertCurrentGameVersion("14")).toThrow("تغيّرت قواعد اللعبة");
+    expect(() => assertCurrentGameVersion("15")).not.toThrow();
+  });
   it("derives the segment time and deaths from the replay, not client claims", () => {
     const frames = [0];
     const finalState = runFrames(tinyGoal, frames);

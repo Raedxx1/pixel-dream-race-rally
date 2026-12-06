@@ -1,27 +1,15 @@
-// Levels are built from feasible segments so every gap, wall and spring stays within movement limits.
-// Tiles: '.' empty, '#' solid, '^' spike, 'S' spring, 'C' checkpoint, 'G' goal.
-import type { StageMechanics } from "./stageMechanics";
+// Hand-authored levels use guarded pieces so jumps, springs and moving routes stay readable.
+// Tiles: '.' empty, '#' solid, '^' spike, 'L' lava, 'S' spring, 'C' checkpoint, 'G' goal.
+import type { Platform, PlatformPhase, StageMechanics } from "./stageMechanics";
 import type { BossArena } from "./boss";
+import type { AerialArena } from "./air";
 export const TILE = 16;
 
 export type ThemeId = "desert" | "arcade" | "forest" | "factory" | "sky";
 
-export interface Sign {
-  tx: number;
-  ty: number;
-  text: string;
-}
-
+export interface Sign { tx: number; ty: number; text: string }
 export type EnemyKind = "flyer" | "thrower" | "brute";
-
-export interface EnemySpawn {
-  kind: EnemyKind;
-  /** tile the enemy stands on top of (flyers hover around it) */
-  tx: number;
-  ty: number;
-  arenaId?: number;
-}
-
+export interface EnemySpawn { kind: EnemyKind; tx: number; ty: number; arenaId?: number }
 export interface Level {
   id: string;
   name: string;
@@ -38,63 +26,86 @@ export interface Level {
   difficultyName?: string;
   playStyle?: string;
   boss?: BossArena;
+  aerial?: AerialArena;
 }
 
 const MAXW = 1024;
+const PLAYER_HEADROOM = 18 + 4;
 
-class Builder {
+type ArenaLayout = "ring" | "crossfire" | "tiers" | "spikes" | "colosseum";
+
+export class Builder {
   H: number;
   g: string[][];
   x = 1;
   gy: number;
   signs: Sign[] = [];
   enemies: EnemySpawn[] = [];
-  mechanics: StageMechanics = { lasers: [], saws: [], switches: [], gates: [] };
+  mechanics: StageMechanics = { lasers: [], saws: [], switches: [], gates: [], ziplines: [], platforms: [] };
   boss: BossArena | undefined;
+  private sea = false;
+
   constructor(H = 18, gy = 15) {
     this.H = H;
     this.gy = gy;
     this.g = Array.from({ length: H }, () => Array.from({ length: MAXW }, () => "."));
     this.col(0, 0, "#");
   }
+
   set(x: number, y: number, c: string) {
     if (x >= MAXW) throw new Error("Level exceeds builder capacity");
+    if (y < 0 || y >= this.H) throw new Error("Level exceeds vertical capacity");
     const row = this.g[y];
-    if (row && x >= 0 && x < MAXW) row[x] = c;
+    if (row && x >= 0) row[x] = c;
+    return this;
   }
+
   col(x: number, from: number, c: string) {
     for (let y = Math.max(0, from); y < this.H; y++) this.set(x, y, c);
+    return this;
   }
+
   ground(n: number) {
     for (let i = 0; i < n; i++) this.col(this.x++, this.gy, "#");
     return this;
   }
-  /** Normal-jump pit, n ≤ 4. */
-  gap(n: number) {
-    if (n < 1 || n > 4) throw new Error("Gap exceeds movement limits");
-    for (let i = 0; i < n; i++) this.set(this.x++, this.H - 1, "^");
+
+  island(w: number, rise = 0) {
+    if (w < 2) throw new Error("Island is too narrow");
+    if (Math.abs(rise) > 9) throw new Error("Island rise exceeds spring limits");
+    this.gy -= rise;
+    if (this.gy < 3 || this.gy >= this.H - 1) throw new Error("Island leaves vertical capacity");
+    for (let i = 0; i < w; i++) this.set(this.x++, this.gy, "#");
     return this;
   }
-  /** Jump + dash pit, n ≤ 7. */
-  dashGap(n: number) {
-    if (n < 1 || n > 7) throw new Error("Dash gap exceeds movement limits");
-    for (let i = 0; i < n; i++) this.set(this.x++, this.H - 1, "^");
+
+  gap(n: number) { return this.void(n, "^", 4); }
+  dashGap(n: number) { return this.void(n, "^", 7); }
+  lavaGap(n: number) { return this.void(n, "L", 4); }
+  dashLavaGap(n: number) { return this.void(n, "L", 7); }
+
+  void(n: number, hazard: "^" | "L" = "^", limit = 7) {
+    if (n < 1 || n > limit) throw new Error("Void exceeds movement limits");
+    for (let i = 0; i < n; i++) this.set(this.x++, this.H - 1, hazard);
     return this;
   }
+
+  lavaSea() { this.sea = true; return this; }
+
   step(dh: number) {
     if (dh > 2) throw new Error("Step exceeds jump limits");
-    this.gy -= dh; // ≤ 2 for a plain jump
+    this.gy -= dh;
     return this;
   }
+
   bombWall(h: number) {
     if (h > 4) throw new Error("Double-jump wall exceeds movement limits");
-    this.gy -= h; // ≤ 4 needs jump + double jump
+    this.gy -= h;
     return this;
   }
-  down(h: number) {
-    this.gy += h;
-    return this;
-  }
+
+  down(h: number) { this.gy += h; return this; }
+
   spikes(n: number) {
     for (let i = 0; i < n; i++) {
       this.col(this.x, this.gy, "#");
@@ -102,7 +113,9 @@ class Builder {
     }
     return this;
   }
+
   chimney(h: number) {
+    if (h < 3 || h > 12) throw new Error("Chimney height is unreadable");
     this.col(this.x, this.gy, "#");
     for (let r = this.gy - h; r <= this.gy - 3; r++) this.set(this.x, r, "#");
     this.x++;
@@ -110,6 +123,7 @@ class Builder {
     this.gy -= h;
     return this;
   }
+
   tunnel(n: number) {
     for (let i = 0; i < n; i++) {
       this.col(this.x, this.gy, "#");
@@ -118,33 +132,62 @@ class Builder {
     }
     return this;
   }
+
   spring(h: number) {
     if (h > 9) throw new Error("Spring exceeds movement limits");
     this.col(this.x, this.gy, "#");
     this.set(this.x++, this.gy - 1, "S");
     this.ground(2);
-    this.gy -= h; // ≤ 9
+    this.gy -= h;
     return this;
   }
+
+  springPad(tx = this.x, ty = this.gy) {
+    this.set(tx, ty, "#").set(tx, ty - 1, "S");
+    return this;
+  }
+
+  springChain(n: number, spacing = 4) {
+    if (n < 1 || n > 12 || spacing < 3 || spacing > 7) throw new Error("Spring chain exceeds rhythm limits");
+    for (let i = 0; i < n; i++) {
+      const start = this.x;
+      this.island(4).springPad(start + 1);
+      if (i < n - 1) this.void(spacing);
+    }
+    return this;
+  }
+
   checkpoint() {
-    this.set(this.x, this.gy - 1, "C");
+    const tx = this.g[this.gy]?.[this.x] !== "#" && this.g[this.gy]?.[this.x - 1] === "#" ? this.x - 1 : this.x;
+    this.set(tx, this.gy - 1, "C");
     return this;
   }
-  sign(text: string, dy = -4) {
-    this.signs.push({ tx: this.x, ty: this.gy + dy, text });
-    return this;
-  }
-  /** Enemy on the next ground column (place on flat stretches of ≥4 tiles). Flyers hover 4 tiles up. */
+  sign(text: string, dy = -4) { this.signs.push({ tx: this.x, ty: this.gy + dy, text }); return this; }
+  signAt(text: string, tx: number, ty: number) { this.signs.push({ tx, ty, text }); return this; }
+
   enemy(kind: EnemyKind) {
     this.enemies.push({ kind, tx: this.x + 1, ty: kind === "flyer" ? this.gy - 4 : this.gy - 1 });
     return this;
   }
-  goal() {
-    this.ground(2);
-    this.set(this.x, this.gy - 1, "G");
-    this.ground(5);
+
+  enemyAt(kind: EnemyKind, tx: number, ty: number, arenaId?: number) {
+    this.enemies.push({ kind, tx, ty, ...(arenaId === undefined ? {} : { arenaId }) });
     return this;
   }
+
+  goal(floating = false) {
+    if (floating) {
+      this.island(2);
+      this.set(this.x, this.gy - 1, "G");
+      this.island(5);
+    } else {
+      this.ground(2);
+      this.set(this.x, this.gy - 1, "G");
+      this.ground(5);
+    }
+    return this;
+  }
+
   bossArena() {
     this.checkpoint().ground(4);
     const start = this.x;
@@ -152,7 +195,112 @@ class Builder {
     this.boss = { left: start * TILE, right: (start + 28) * TILE, floor: this.gy * TILE };
     return this;
   }
-  /** Low entry into a three-tile shaft: repeated wall jumps reach the high switch. */
+
+  private addPlatform(platform: Platform) {
+    if (platform.w < 3 * TILE || platform.h !== 8) throw new Error("Platform must be three tiles wide and eight pixels high");
+    const path = platform.path;
+    if (path) {
+      const travel = Math.floor((path.period - path.hold * 2) / 2);
+      const distance = Math.max(Math.abs(path.endX - platform.x), Math.abs(path.endY - platform.y));
+      if (travel < distance || path.hold < 20 || path.hold > 30) throw new Error("Moving platform is too fast or unfair");
+      const left = Math.min(platform.x, path.endX);
+      const right = Math.max(platform.x, path.endX) + platform.w;
+      const top = Math.min(platform.y, path.endY) - PLAYER_HEADROOM;
+      const bottom = Math.max(platform.y, path.endY) + platform.h;
+      for (let py = top; py < bottom; py += 8) for (let px = left; px < right; px += 8) {
+        if (this.g[Math.floor(py / TILE)]?.[Math.floor(px / TILE)] === "#") {
+          throw new Error("Moving platform lacks clear headroom");
+        }
+      }
+    }
+    this.mechanics.platforms!.push(platform);
+    return this;
+  }
+
+  platform(tx: number, ty: number, w = 3, phase?: PlatformPhase) {
+    this.addPlatform({ x: tx * TILE, y: ty * TILE, w: w * TILE, h: 8, ...(phase ? { phase } : {}) });
+    return this;
+  }
+
+  movingPlatform(tx: number, ty: number, endTx: number, endTy: number, hold = 24, offset = 0, w = 3) {
+    const distance = Math.max(Math.abs(endTx - tx), Math.abs(endTy - ty)) * TILE;
+    const period = distance * 2 + hold * 2;
+    this.addPlatform({
+      x: tx * TILE, y: ty * TILE, w: w * TILE, h: 8,
+      path: { endX: endTx * TILE, endY: endTy * TILE, period, hold, offset },
+    });
+    return this;
+  }
+
+  phaseRun(count: number, spacing = 4, wave = 0, period = 120, on = 60) {
+    if (count < 1 || count > 16 || spacing < 3 || spacing > 5) throw new Error("Phase run exceeds movement limits");
+    if (period % 30 !== 0 || wave % 10 !== 0 || on <= 18 || on >= period) throw new Error("Phase run breaks the groove");
+    const start = this.x;
+    const length = count * spacing + 2;
+    for (let x = start; x < start + length; x++) this.set(x, this.H - 1, "^");
+    for (let i = 0; i < count; i++) {
+      this.platform(start + 1 + i * spacing, this.gy - 1, 3, { period, on, warning: 18, offset: i * wave });
+    }
+    this.x += length;
+    return this;
+  }
+
+  phaseStairs(count: number, waveOffset = 10) {
+    if (count < 2 || count > 10 || waveOffset % 10 !== 0) throw new Error("Phase stairs exceed movement limits");
+    const start = this.x;
+    const base = this.gy;
+    const length = count * 3 + 2;
+    for (let x = start; x < start + length; x++) this.set(x, this.H - 1, "^");
+    for (let i = 0; i < count; i++) {
+      this.platform(start + 1 + i * 3, base - 1 - i, 3, { period: 120, on: 90, warning: 18, offset: i * waveOffset });
+    }
+    this.x += length;
+    this.gy = base - count;
+    return this;
+  }
+
+  liftH(span: number) {
+    if (span < 4 || span > 12) throw new Error("Horizontal lift span exceeds route limits");
+    const start = this.x;
+    this.movingPlatform(start + 1, this.gy - 1, start + 1 + span, this.gy - 1);
+    for (let x = start; x < start + span + 5; x++) this.set(x, this.H - 1, "L");
+    this.x += span + 5;
+    return this;
+  }
+
+  liftV(rise: number) {
+    if (rise < 3 || rise > 10) throw new Error("Vertical lift rise exceeds route limits");
+    const start = this.x;
+    this.movingPlatform(start + 1, this.gy - 1, start + 1, this.gy - 1 - rise);
+    for (let x = start; x < start + 5; x++) this.set(x, this.H - 1, "L");
+    this.x += 5;
+    this.gy -= rise;
+    return this;
+  }
+
+  laser(x: number, y: number, w: number, h: number, offset = 0, style: "beam" | "plume" = "beam") {
+    this.mechanics.lasers.push({ x, y, w, h, period: 150, on: 60, warning: 18, offset, style });
+    return this;
+  }
+
+  zipLine(length = 20, drop = 0) {
+    if (length < 8 || length > 30 || Math.abs(drop) > 5) throw new Error("Zipline exceeds route limits");
+    const start = this.x;
+    this.ground(3);
+    for (let x = this.x; x < start + length; x++) this.set(x, this.H - 1, "^");
+    this.x = start + length;
+    this.ground(5).checkpoint().ground(2);
+    this.mechanics.ziplines!.push({
+      x: (start + 1) * TILE, y: (this.gy - 4) * TILE,
+      // The hanging player is 24px tall from rope to feet; keep the landing wall below them.
+      endX: (start + length + 2) * TILE,
+      endY: Math.min(this.gy - 4 + drop, this.gy - 2) * TILE,
+      speed: 1536,
+    });
+    return this;
+  }
+
+  /** Legacy relay remains available to the test room and custom challenges. */
   relay(tier: number) {
     const start = this.x;
     const id = this.mechanics.switches.length;
@@ -160,96 +308,73 @@ class Builder {
     for (let y = 0; y <= this.gy - 3; y++) this.set(start + 4, y, "#");
     this.col(start + 8, this.gy - 11, "#");
     for (let x = start + 9; x < start + 13; x++) this.set(x, this.gy - 11, "#");
-    const button = { id, x: (start + 10) * TILE + 8, y: (this.gy - 11) * TILE - 8 };
-    this.mechanics.switches.push(button);
+    this.mechanics.switches.push({ id, x: (start + 10) * TILE + 8, y: (this.gy - 11) * TILE - 8 });
     this.mechanics.gates.push({ x: (start + 25) * TILE, y: 0, w: TILE, h: this.gy * TILE, requires: 1 << id });
-    if (tier >= 2) {
-      this.mechanics.lasers.push({ x: (start + 14) * TILE + 6, y: (this.gy - 9) * TILE, w: 4, h: 8 * TILE, period: 168 - tier * 6, on: 60 + tier * 6, warning: 18, offset: 48 });
-    }
-    if (tier >= 3) {
-      this.mechanics.saws.push({ x: (start + 19) * TILE, y: (this.gy - 3) * TILE, endX: (start + 23) * TILE, endY: (this.gy - 3) * TILE, radius: 7, period: 180 - tier * 12, offset: 30 });
-    }
+    if (tier >= 2) this.laser((start + 14) * TILE + 6, (this.gy - 9) * TILE, 4        , 8 * TILE, 48);
     this.checkpoint().ground(3);
     return this;
   }
-  /** No floor shortcut: small landings above a continuous spike bed. */
-  parkour(tier: number, platforms = 4 + tier) {
-    this.checkpoint().ground(4);
+
+  foundry() {
     const start = this.x;
-    const count = platforms;
-    const length = count * 6;
-    for (let x = start; x < start + length; x++) this.set(x, this.H - 1, "^");
-    for (let i = 0; i < count; i++) {
-      const tx = start + 2 + i * 6;
-      const rise = tier === 0 ? (i % 2 === 0 ? 1 : 2) : tier === 4 ? (i % 2 === 0 ? 2 : 3) : tier === 1 ? 2 : (i % 2 === 0 ? 2 : 4);
-      const ty = this.gy - rise;
-      for (let dx = 0; dx < (tier <= 1 ? 3 : 2); dx++) this.set(tx + dx, ty, "#");
-      if ((tier === 2 || tier === 3) && i % 3 === 1) {
-        this.mechanics.lasers.push({ x: (tx + 3) * TILE + 6, y: 0, w: 4, h: (this.H - 1) * TILE, period: 180 - tier * 6, on: 70 + tier * 7, warning: 18, offset: i * 31 });
-      }
-    }
-    if (tier === 3) this.mechanics.saws.push({ x: (start + 8) * TILE, y: (this.gy - 1) * TILE, endX: (start + length - 4) * TILE, endY: (this.gy - 1) * TILE, radius: 7, period: 240 - tier * 12, offset: 55 });
-    this.x += length;
-    this.ground(5).checkpoint().ground(3);
+    const id = this.mechanics.switches.length;
+    this.ground(28);
+    for (let y = 0; y <= this.gy - 3; y++) this.set(start + 4, y, "#");
+    for (let x = start + 8; x < start + 13; x++) this.set(x, this.gy - 7, "#");
+    this.movingPlatform(start + 5, this.gy - 1, start + 5, this.gy - 7, 24, 0, 3);
+    this.mechanics.switches.push({ id, x: (start + 10) * TILE + 8, y: (this.gy - 7) * TILE - 8 });
+    this.mechanics.gates.push({ x: (start + 24) * TILE, y: 0, w: TILE, h: this.gy * TILE, requires: 1 << id });
+    this.checkpoint().ground(3);
     return this;
   }
-  encounter(kind: EnemyKind = "brute") {
-    this.ground(4).enemy(kind).ground(8);
-    return this;
-  }
-  arena() {
+
+  arena(layout: ArenaLayout) {
     this.checkpoint().ground(5);
     const start = this.x;
     const arenaId = this.mechanics.gates.filter(gate => gate.arenaId !== undefined).length;
-    this.ground(22);
-    this.enemies.push({ kind: "brute", tx: start + 4, ty: this.gy - 1, arenaId });
-    this.enemies.push({ kind: "brute", tx: start + 13, ty: this.gy - 1, arenaId });
-    this.mechanics.gates.push({ x: (start + 20) * TILE, y: 0, w: TILE, h: this.gy * TILE, requires: 0, arenaId });
-    this.checkpoint().ground(4);
-    return this;
-  }
-  zipline(length = 22) {
-    this.checkpoint().ground(4);
-    const start = this.x;
-    this.ground(3);
-    for (let x = this.x; x < start + length; x++) this.set(x, this.H - 1, "^");
-    this.x = start + length;
-    this.ground(6).checkpoint().ground(3);
-    const lines = this.mechanics.ziplines ?? (this.mechanics.ziplines = []);
-    lines.push({ x: (start + 1) * TILE, y: (this.gy - 3) * TILE, endX: (start + length + 2) * TILE, endY: (this.gy - 2) * TILE, speed: 1536 });
-    return this;
-  }
-  /** Safe pockets separate each full-height, fixed-cycle beam. */
-  laserHall(tier: number, count = 2) {
-    const start = this.x;
-    this.ground(6 + count * 5);
-    for (let i = 0; i < count; i++) {
-      this.mechanics.lasers.push({ x: (start + 4 + i * 5) * TILE + 6, y: 0, w: 4, h: this.gy * TILE, period: 174 - tier * 6, on: 72 + tier * 6, warning: 18, offset: i * 37 + 25 });
+    const length = layout === "colosseum" ? 34 : layout === "ring" ? 24 : 30;
+    if (layout === "crossfire") {
+      this.ground(7).dashGap(6).ground(17);
+      for (let x = start + 9; x < start + 12; x++) this.set(x, this.gy - 2, "#");
+      this.enemyAt("brute", start + 4, this.gy - 1, arenaId).enemyAt("brute", start + 18, this.gy - 1, arenaId);
+      this.enemyAt("flyer", start + 8, this.gy - 4, arenaId).enemyAt("flyer", start + 16, this.gy - 4, arenaId);
+    } else if (layout === "tiers") {
+      this.ground(length);
+      for (const base of [start + 5, start + 18]) for (let x = base; x < base + 7; x++) this.set(x, this.gy - 4, "#");
+      this.enemyAt("brute", start + 8, this.gy - 1, arenaId).enemyAt("brute", start + 22, this.gy - 1, arenaId);
+      this.enemyAt("flyer", start + 7, this.gy - 8, arenaId).enemyAt("flyer", start + 20, this.gy - 8, arenaId);
+    } else if (layout === "spikes") {
+      this.ground(4).spikes(22).ground(4);
+      const platforms = [start + 5, start + 11, start + 17, start + 23];
+      for (const [index, base] of platforms.entries()) {
+        const y = this.gy - 2 - (index % 2);
+        for (let x = base; x < base + 3; x++) this.set(x, y, "#");
+        if (index === 1) this.enemyAt("brute", base, y - 1, arenaId);
+        else this.enemyAt("flyer", base, y - 4, arenaId);
+      }
+    } else {
+      this.ground(length);
+      if (layout === "ring") {
+        this.enemyAt("brute", start + 6, this.gy - 1, arenaId).enemyAt("brute", start + 16, this.gy - 1, arenaId);
+      } else {
+        for (const tx of [start + 6, start + 16, start + 26]) this.enemyAt("brute", tx, this.gy - 1, arenaId);
+        for (const tx of [start + 10, start + 20, start + 29]) this.enemyAt("flyer", tx, this.gy - 4, arenaId);
+      }
     }
+    this.mechanics.gates.push({ x: (start + length - 2) * TILE, y: 0, w: TILE, h: this.gy * TILE, requires: 0, arenaId });
+    this.ground(2).checkpoint().ground(5);
     return this;
   }
-  sawHall(tier: number) {
-    const start = this.x;
-    this.ground(16);
-    this.mechanics.saws.push({ x: (start + 4) * TILE, y: this.gy * TILE - 12, endX: (start + 12) * TILE, endY: this.gy * TILE - 12, radius: 8, period: 192 - tier * 12, offset: 0 });
-    if (tier >= 4) this.mechanics.saws.push({ x: (start + 8) * TILE, y: this.gy * TILE - 80, endX: (start + 8) * TILE, endY: this.gy * TILE - 20, radius: 7, period: 144, offset: 40 });
-    return this;
-  }
-  build(id: string, name: string, theme: ThemeId): Level {
+
+  build(id: string, name: string, theme: ThemeId, options: { startY?: number } = {}): Level {
     this.col(this.x, 0, "#");
     const width = this.x + 1;
+    if (this.sea) for (let x = 1; x < width - 1; x++) if (this.g[this.H - 1]?.[x] !== "#") this.set(x, this.H - 1, "L");
     return {
-      id,
-      name,
-      theme,
-      width,
-      height: this.H,
-      tiles: this.g.map((r) => r.slice(0, width).join("")),
-      startX: 2,
-      startY: 14,
-      signs: this.signs,
-      enemies: this.enemies,
-      mechanics: this.mechanics,
+      id, name, theme, width, height: this.H,
+      tiles: this.g.map(row => row.slice(0, width).join("")),
+      startX: 2, startY: options.startY ?? 14,
+      signs: this.signs, enemies: this.enemies, mechanics: this.mechanics,
       ...(this.boss ? { boss: this.boss } : {}),
     };
   }
@@ -265,45 +390,123 @@ function testRoom(): Level {
   return b.build("test", "غرفة التجربة", "desert");
 }
 
-function challengeWorld(tier: number, name: string, theme: ThemeId): Level {
-  const b = new Builder();
-  b.ground(9);
-  if (tier === 1) {
-    b.encounter().step(2).ground(4).gap(3).ground(4).down(2).ground(3);
-    b.relay(1).encounter("flyer").parkour(0, 5).encounter().encounter("flyer").ground(3);
-  } else if (tier === 2) {
-    b.encounter("flyer").laserHall(2, 2).ground(3).relay(2);
-    b.arena().ground(3).dashGap(6).ground(5).encounter().parkour(1, 5).ground(3);
-  } else if (tier === 3) {
-    b.encounter().zipline(20).encounter("flyer").relay(1);
-    b.parkour(2, 6).sawHall(2).encounter().encounter("flyer").ground(3);
-  } else if (tier === 4) {
-    b.encounter().tunnel(5).ground(4).sawHall(4).relay(2);
-    b.arena().laserHall(2, 1).ground(4).encounter("flyer").parkour(2, 6).ground(4).spikes(2).ground(4).tunnel(5).ground(3);
-  } else {
-    // A flowing finale: no laser hall or arena that forces the runner to wait.
-    b.encounter("flyer").relay(1).zipline(24).encounter();
-    b.parkour(4, 7).zipline(28).encounter("flyer").encounter().ground(3).dashGap(6).ground(5);
-  }
-  b.ground(7);
-  b.goal();
-  const level = b.build(`w${tier}`, name, theme);
+function finalizeWorld(level: Level, tier: number): Level {
   level.difficulty = tier;
   level.difficultyName = ["صعب", "شديد", "خبير", "وحشي", "كابوس"][tier - 1] ?? "صعب";
-  level.playStyle = ["أطلال وقفز جدران", "نيون وقتال", "غابة وحبال", "مصنع وزحلقة", "انسياب واندفاع"][tier - 1] ?? "باركور";
+  level.playStyle = ["أطلال النبض", "ساحات القتال", "غابة وحبال", "مفاعل الحمم", "جزر الزنبرك"][tier - 1] ?? "باركور";
   return level;
 }
 
-export const TEST_ROOM: Level = testRoom();
-export const WORLDS: Level[] = [
-  challengeWorld(1, "صحراء النيون", "desert"),
-  challengeWorld(2, "مدينة الأركيد", "arcade"),
-  challengeWorld(3, "غابة الفيوز", "forest"),
-  challengeWorld(4, "مصنع المفاعل", "factory"),
-  challengeWorld(5, "جزر السماء", "sky"),
-];
+function world1(): Level {
+  const b = new Builder();
+  b.ground(9).sign("النبض موعد لا استعجال").ground(2).dashGap(5).ground(6);
+  b.sign("اركب مع إيقاع الألواح").phaseRun(3, 4, 0, 120, 60).ground(5);
+  b.phaseRun(5, 4, 60, 120, 60).ground(8).checkpoint().ground(4);
+  b.chimney(6).ground(5).enemy("brute").ground(5).down(4).ground(3);
+  b.sign("تابع موجة الصعود").phaseStairs(8).ground(5);
+  const dashStart = b.x;
+  b.void(6).platform(dashStart + 2, b.gy - 1, 3, { period: 120, on: 30, warning: 18, offset: 0 }).ground(5).checkpoint().ground(4);
+  b.sign("اجري مع الموجة الأخيرة").phaseRun(12, 3, 10, 120, 90).ground(4).bombWall(4).ground(6).goal();
+  return finalizeWorld(b.build("w1", "صحراء النيون", "desert"), 1);
+}
 
-// The boss is a separate timed encounter between the second and third worlds.
+function world2(): Level {
+  const b = new Builder();
+  b.ground(9).sign("خمس ساحات لا تراجع").ground(2);
+  b.arena("ring").ground(4).dashGap(6).ground(5);
+  b.arena("crossfire").ground(4).enemy("flyer").ground(12);
+  b.arena("tiers").ground(5).enemy("brute").ground(12);
+  b.arena("spikes").ground(5);
+  b.sign("النهائي ست ضربات").arena("colosseum").ground(3).goal();
+  return finalizeWorld(b.build("w2", "مدينة الأركيد", "arcade"), 2);
+}
+
+function world3(): Level {
+  const b = new Builder();
+  b.ground(8).sign("اصعد إلى ظلة الغابة").chimney(7).ground(5);
+  b.sign("اقفز لتترك الحبل").zipLine(14, 1);
+  const longLine = b.x;
+  b.zipLine(28, 3);
+  b.enemyAt("flyer", longLine + 14, b.gy - 4).ground(2);
+  b.sign("بدّل بين الحبال").zipLine(16, -2).zipLine(18, 2).zipLine(16, -2);
+  b.ground(5).checkpoint().ground(4);
+  const branch = b.x;
+  b.ground(30);
+  for (const [index, x] of [branch + 4, branch + 11, branch + 18, branch + 25].entries()) for (let dx = 0; dx < 4; dx++) b.set(x + dx, b.gy - 4 - (index % 2), "#");
+  b.enemyAt("flyer", branch + 8, b.gy - 8).enemyAt("flyer", branch + 21, b.gy - 8).ground(4).checkpoint().ground(4).down(6).ground(4);
+  b.chimney(8).ground(4).zipLine(14, 0).down(6).ground(4).chimney(8).ground(4);
+  b.sign("قناة السماء لا تتوقف").zipLine(16, -2).zipLine(18, 3).zipLine(16, -2).zipLine(18, 3);
+  b.enemyAt("flyer", b.x - 20, b.gy - 4).ground(3).goal();
+  return finalizeWorld(b.build("w3", "غابة الفيوز", "forest"), 3);
+}
+
+function world4(): Level {
+  const b = new Builder(22, 18);
+  b.lavaSea().ground(10).sign("المنصات تتحرك اركب").ground(2);
+  b.liftH(8).ground(9).checkpoint().ground(8);
+  b.liftV(8).ground(5).checkpoint().ground(3);
+  b.sign("اعبر بين نبضات الليزر");
+  for (let i = 0; i < 3; i++) {
+    const beamX = (b.x + 4) * TILE + 6;
+    b.liftH(6).laser(beamX, 0, 4, (b.gy + 1) * TILE, i * 40).ground(4);
+  }
+  b.checkpoint().ground(4).down(6).ground(4);
+  b.sign("الفوهة تعلن قبل الثوران");
+  const shaft = b.x;
+  b.laser((shaft + 2) * TILE + 6, (b.gy - 4) * TILE, 4, 5 * TILE, 20, "plume");
+  b.chimney(10).ground(5).laser((shaft + 1) * TILE + 6, (b.gy - 4) * TILE, 4, 4 * TILE, 70, "plume").checkpoint().ground(4).down(4).ground(4);
+  b.sign("اركب لتضغط المفتاح").foundry();
+  const rail = b.x;
+  b.liftH(10);
+  b.mechanics.saws.push({ x: (rail + 5) * TILE, y: (b.gy - 2) * TILE, endX: (rail + 11) * TILE, endY: (b.gy - 2) * TILE, radius: 8, period: 180, offset: 30 });
+  b.ground(5).checkpoint().ground(4);
+  b.sign("ذروة المفاعل تسع منصات");
+  for (let i = 0; i < 9; i++) {
+    const start = b.x;
+    const vertical = i % 2 === 1;
+    b.movingPlatform(start + 1, b.gy - 1, start + 1 + (vertical ? 0 : 3), b.gy - 1 + (vertical ? -2 : 0), 24, i * 15);
+    b.void(5, "L", 7);
+    if (i % 2 === 0) b.laser((start + 4) * TILE + 6, 0, 4, (b.gy + 1) * TILE, i * 20);
+    if (i % 3 === 1) b.laser(start * TILE + 6, (b.gy - 3) * TILE, 4, 4 * TILE, i * 20, "plume");
+    if (i === 2 || i === 5 || i === 8) b.ground(4).checkpoint().ground(2);
+  }
+  b.ground(5).goal();
+  return finalizeWorld(b.build("w4", "مصنع المفاعل", "factory", { startY: 17 }), 4);
+}
+
+function world5(): Level {
+  const b = new Builder(40, 36);
+  b.island(10).springPad(5).signAt("النابض يطيرك", 4, b.gy - 5);
+  b.void(5).island(6, 4).checkpoint().void(4);
+  b.signAt("سلسلة النوابض", b.x, b.gy - 5).springChain(6, 4).checkpoint().void(4);
+  for (let floor = 0; floor < 4; floor++) {
+    const start = b.x;
+    b.island(4).springPad(start + 1).void(4).island(5, 7).void(3);
+  }
+  b.island(4).checkpoint().void(4);
+  const dashStart = b.x;
+  b.island(4).springPad(dashStart + 1).void(7).void(7).island(7).springPad(b.x - 4).checkpoint().void(4);
+  for (let i = 0; i < 3; i++) {
+    const start = b.x;
+    b.island(5).springPad(start + 2).enemyAt("flyer", start + 2, b.gy - 4).void(4);
+  }
+  b.island(4).checkpoint().void(4);
+  for (let i = 0; i < 6; i++) {
+    const start = b.x;
+    b.island(4, i % 2 === 0 ? -3 : 3).springPad(start + 1).void(4);
+  }
+  b.island(4).checkpoint().void(4);
+  for (let i = 0; i < 6; i++) {
+    const start = b.x;
+    b.island(4, -3).springPad(start + 1).void(5);
+  }
+  b.goal(true);
+  return finalizeWorld(b.build("w5", "جزر السماء", "sky", { startY: 35 }), 5);
+}
+
+export const TEST_ROOM: Level = testRoom();
+export const WORLDS: Level[] = [world1(), world2(), world3(), world4(), world5()];
+
 export const KHASHMRITA_TRIAL: Level = {
   id: "khashmrita", name: "خشمريتا — البوس الأول", theme: "desert", width: 34, height: 18,
   tiles: Array.from({ length: 18 }, (_, y) => {
@@ -314,8 +517,26 @@ export const KHASHMRITA_TRIAL: Level = {
   startX: 3, startY: 14, signs: [], enemies: [], boss: { left: 16, right: 464, floor: 240 },
 };
 
+export const SOLATRI_TRIAL: Level = {
+  id: "solatri",
+  name: "سولاتري — البوس الثاني",
+  theme: "sky",
+  width: 30,
+  height: 17,
+  tiles: Array.from({ length: 17 }, () => ".".repeat(30)),
+  startX: 4,
+  startY: 8,
+  signs: [],
+  enemies: [],
+  aerial: { width: 480, height: 270, bossId: "solatri" },
+};
+
 export const CAMPAIGN_LEVELS: Level[] = [
-  ...WORLDS.slice(0, 2), KHASHMRITA_TRIAL, ...WORLDS.slice(2),
+  ...WORLDS.slice(0, 2),
+  KHASHMRITA_TRIAL,
+  ...WORLDS.slice(2, 4),
+  SOLATRI_TRIAL,
+  ...WORLDS.slice(4),
 ];
 export const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...CAMPAIGN_LEVELS];
 

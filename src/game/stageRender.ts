@@ -1,6 +1,6 @@
 // Browser-only drawing, never read by the deterministic stage rules.
 import type { Level } from "./level";
-import { gateOpen, laserPhase, sawPosition } from "./stageMechanics";
+import { gateOpen, laserPhase, platformPhase, platformPosition, sawPosition } from "./stageMechanics";
 import type { StageAnimation } from "./stageAnimation";
 
 type Palette = Record<"outline" | "shade" | "steel" | "light" | "shine" | "redHi" | "redLo" | "amber" | "white" | "teal" | "tealLo" | "strike" | "warning" | "glow", string>;
@@ -36,6 +36,31 @@ export function drawStage(ctx: CanvasRenderingContext2D, level: Level, frame: nu
       ctx.beginPath(); ctx.moveTo(playerX - 4, playerY - 9); ctx.lineTo(playerX, playerY - 16); ctx.lineTo(playerX + 4, playerY - 9); ctx.stroke();
       ctx.fillStyle = P.shine; ctx.fillRect(playerX - 3, playerY - 18, 6, 3);
     }
+  }
+  for (const platform of stage.platforms ?? []) {
+    const point = platformPosition(platform, frame);
+    if (!visible(point.x, platform.w)) continue;
+    const phase = platformPhase(platform, frame);
+    if (platform.path) {
+      ctx.strokeStyle = P.steel;
+      ctx.globalAlpha = 0.35;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(platform.x + platform.w / 2, platform.y + 4); ctx.lineTo(platform.path.endX + platform.w / 2, platform.path.endY + 4); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    const flicker = phase === "warning" && !reducedMotion && frame % 6 < 2;
+    ctx.globalAlpha = phase === "off" ? 0.2 : flicker ? 0.35 : 1;
+    ctx.fillStyle = P.outline; ctx.fillRect(point.x - 1, point.y - 1, platform.w + 2, platform.h + 3);
+    ctx.fillStyle = phase === "off" ? P.shade : P.steel; ctx.fillRect(point.x, point.y, platform.w, platform.h);
+    ctx.fillStyle = phase === "warning" ? P.amber : P.teal; ctx.fillRect(point.x, point.y, platform.w, 2);
+    ctx.fillStyle = P.light;
+    for (let x = point.x + 5; x < point.x + platform.w - 3; x += 10) {
+      ctx.fillRect(x, point.y + 3, 4, 1); ctx.fillRect(x + 1, point.y + 4, 1, 3);
+    }
+    if (phase === "off") {
+      ctx.strokeStyle = P.tealLo; ctx.setLineDash([2, 3]); ctx.strokeRect(point.x + 0.5, point.y + 0.5, platform.w - 1, platform.h - 1); ctx.setLineDash([]);
+    }
+    ctx.globalAlpha = 1;
   }
   for (const gate of stage.gates) {
     if (!visible(gate.x, gate.w)) continue;
@@ -93,6 +118,28 @@ export function drawStage(ctx: CanvasRenderingContext2D, level: Level, frame: nu
     const cycle = ((frame + laser.offset) % laser.period + laser.period) % laser.period;
     const charge = phase === "warning" ? (cycle - (laser.period - laser.warning)) / laser.warning : 0;
     const pulse = reducedMotion ? 0.6 : 0.65 + Math.sin(frame / 3) * 0.2;
+    if (laser.style === "plume") {
+      const baseY = laser.y + laser.h;
+      ctx.fillStyle = P.outline; ctx.fillRect(laser.x - 6, baseY - 5, laser.w + 12, 5);
+      ctx.fillStyle = P.steel; ctx.fillRect(laser.x - 4, baseY - 4, laser.w + 8, 2);
+      if (phase === "warning") {
+        ctx.fillStyle = P.amber;
+        for (let i = 0; i < 4; i++) {
+          const bubbleY = baseY - 6 - ((frame * 2 + i * 9) % 22);
+          ctx.globalAlpha = pulse; ctx.fillRect(laser.x - 3 + (i % 2) * 5, bubbleY, 3, 3);
+        }
+        ctx.globalAlpha = 1;
+      } else if (phase === "on") {
+        ctx.fillStyle = P.strike; ctx.fillRect(laser.x - 5, laser.y, laser.w + 10, laser.h);
+        ctx.fillStyle = P.redHi; ctx.fillRect(laser.x, laser.y, laser.w, laser.h);
+        ctx.fillStyle = P.amber; ctx.fillRect(laser.x + 1, laser.y, Math.max(1, laser.w - 2), laser.h);
+        ctx.fillStyle = P.white;
+        for (let y = laser.y + (frame * 4) % 18; y < baseY; y += 18) ctx.fillRect(laser.x, y, laser.w, 3);
+      } else {
+        ctx.fillStyle = P.redLo; ctx.globalAlpha = 0.45; ctx.fillRect(laser.x - 2, baseY - 7, laser.w + 4, 2); ctx.globalAlpha = 1;
+      }
+      continue;
+    }
     // Local axis keeps horizontal and vertical emitter geometry identical.
     ctx.save(); ctx.translate(laser.x + (vertical ? laser.w / 2 : 0), laser.y + (vertical ? 0 : laser.h / 2));
     if (!vertical) ctx.rotate(-Math.PI / 2);
