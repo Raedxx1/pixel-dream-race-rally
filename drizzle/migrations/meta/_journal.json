@@ -36,6 +36,13 @@
       "when": 1796423691047,
       "tag": "0004_admin_run_edit_and_backup",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796585884636,
+      "tag": "0005_run_segments_cards",
+      "breakpoints": true
     }
   ]
 }

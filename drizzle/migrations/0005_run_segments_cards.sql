@@ -1,0 +1,1 @@
+ALTER TABLE public.run_segments ADD COLUMN IF NOT EXISTS loadout jsonb, ADD COLUMN IF NOT EXISTS picks jsonb, ADD COLUMN IF NOT EXISTS exit_pick jsonb;

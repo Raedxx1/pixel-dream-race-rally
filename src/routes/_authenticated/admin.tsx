@@ -4,6 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 
 import { formatTime } from "@/game/sim";
+import { CARD_DEFS } from "@/game/cards";
+import { CAMPAIGN_LEVELS } from "@/game/level";
 import { getReviewQueue, getReviewVideo, reviewSpeedrun } from "@/lib/admin.functions";
 
 export const Route = createFileRoute("/_authenticated/admin")({
@@ -107,6 +109,7 @@ function AdminPage() {
                     {run.total_frames !== null ? formatTime(run.total_frames) : "--"}
                   </strong>
                 </div>
+                <RunCards segments={run.run_segments} />
                 <button
                   onClick={() => void watch(run.id)}
                   className="mt-3 rounded-lg border border-primary px-4 py-2 text-sm font-bold text-primary"
@@ -160,5 +163,42 @@ function AdminPage() {
         )}
       </div>
     </main>
+  );
+}
+
+type SegmentRow = { level_index: number; level_id: string; finish_frame: number; deaths: number; loadout: unknown };
+
+function loadoutCards(loadout: unknown): string[] {
+  if (!Array.isArray(loadout)) return [];
+  return loadout.flatMap((count, index) => {
+    const def = CARD_DEFS[index];
+    return def && typeof count === "number" && count > 0 ? [count > 1 ? `${def.name} ×${count}` : def.name] : [];
+  });
+}
+
+function RunCards({ segments }: { segments: SegmentRow[] | null }) {
+  const rows = [...(segments ?? [])].sort((a, b) => a.level_index - b.level_index);
+  if (rows.length === 0) return null;
+  return (
+    <details className="mt-3 rounded-xl border border-border p-3 text-sm">
+      <summary className="cursor-pointer font-bold">🃏 الكروت والمراحل</summary>
+      <ul className="mt-2 space-y-2">
+        {rows.map((seg) => {
+          const cards = loadoutCards(seg.loadout);
+          const name = CAMPAIGN_LEVELS[seg.level_index]?.name ?? seg.level_id;
+          return (
+            <li key={seg.level_index} className="border-t border-border pt-2">
+              <div className="flex justify-between gap-2">
+                <span className="font-bold">{seg.level_index + 1}. {name}</span>
+                <span dir="ltr" className="text-muted-foreground">{formatTime(seg.finish_frame)} · ☠ {seg.deaths}</span>
+              </div>
+              <p className="text-muted-foreground">
+                {seg.loadout == null ? "جولة قديمة بدون بيانات كروت" : cards.length ? `معه بعد المرحلة: ${cards.join("، ")}` : "بدون كروت"}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }

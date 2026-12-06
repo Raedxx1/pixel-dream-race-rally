@@ -43,7 +43,7 @@ export class RunVideoRecorder {
     const background = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
     this.stream = output.captureStream(30);
     this.chunks = [];
-    this.recorder = new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond: 1_500_000 });
+    this.recorder = new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond: 700_000 });
     this.recorder.ondataavailable = (event) => {
       if (event.data.size > 0) this.chunks.push(event.data);
     };

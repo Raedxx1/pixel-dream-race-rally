@@ -497,9 +497,10 @@ export function GameCanvas() {
       });
       pendingUploadRef.current = null;
       setSubmission("pending");
-    } catch {
+    } catch (err) {
       setSubmission("error");
-      setSubmissionError("ما اكتمل رفع الجولة. جرّب مرة ثانية بدون ما تعيد اللعب.");
+      const reason = err instanceof Error && /[\u0600-\u06FF]/.test(err.message) ? ` (${err.message})` : "";
+      setSubmissionError(`ما اكتمل رفع الجولة${reason}. جرّب مرة ثانية بدون ما تعيد اللعب.`);
     }
   }, [submitRunFn]);
 

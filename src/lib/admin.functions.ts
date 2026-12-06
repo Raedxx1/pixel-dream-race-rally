@@ -20,7 +20,7 @@ export const getReviewQueue = createServerFn({ method: "GET" })
     const { data, error } = await context.supabase
       .from("speedruns")
       .select(
-        "id, user_id, total_frames, deaths, video_path, submitted_at, profiles!speedruns_user_id_fkey!inner(display_name)",
+        "id, user_id, total_frames, deaths, video_path, submitted_at, profiles!speedruns_user_id_fkey!inner(display_name), run_segments(level_index, level_id, finish_frame, deaths, loadout)",
       )
       .eq("status", "pending")
       .order("submitted_at", { ascending: true })

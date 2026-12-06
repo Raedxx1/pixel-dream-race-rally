@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
 import { GAME_VERSION, assertCurrentGameVersion, verifySpeedrun } from "@/game/run";
+import { CAMPAIGN_LEVELS } from "@/game/level";
 
 const PAGE_SIZE = 50;
 
@@ -78,7 +79,7 @@ export const submitSpeedrun = createServerFn({ method: "POST" })
     z.object({
       runId: z.string().uuid(),
       videoPath: z.string().min(10).max(300),
-      segments: z.array(segmentSchema).length(6),
+      segments: z.array(segmentSchema).length(CAMPAIGN_LEVELS.length),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -113,6 +114,9 @@ export const submitSpeedrun = createServerFn({ method: "POST" })
         finish_frame: segment.finishFrame,
         deaths: segment.deaths,
         final_hash: segment.finalHash,
+        loadout: segment.loadout,
+        picks: segment.picks,
+        exit_pick: segment.exitPick,
       })),
     );
     if (segmentsError) throw new Error("تعذر حفظ سجل التحقق");

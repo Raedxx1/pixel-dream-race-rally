@@ -85,30 +85,39 @@ export type Database = {
       run_segments: {
         Row: {
           deaths: number
+          exit_pick: Json | null
           final_hash: string
           finish_frame: number
           input_rle: NonNullable<Json>
           level_id: string
           level_index: number
+          loadout: Json | null
+          picks: Json | null
           run_id: string
         }
         ComputedFields: never
         Insert: {
           deaths: number
+          exit_pick?: Json | null
           final_hash: string
           finish_frame: number
           input_rle: NonNullable<Json>
           level_id: string
           level_index: number
+          loadout?: Json | null
+          picks?: Json | null
           run_id: string
         }
         Update: {
           deaths?: number
+          exit_pick?: Json | null
           final_hash?: string
           finish_frame?: number
           input_rle?: NonNullable<Json>
           level_id?: string
           level_index?: number
+          loadout?: Json | null
+          picks?: Json | null
           run_id?: string
         }
         Relationships: [
