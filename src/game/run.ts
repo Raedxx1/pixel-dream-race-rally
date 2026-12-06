@@ -1,11 +1,12 @@
+import { emptyLoadout, normalizeLoadout, type Loadout } from "./cards";
 import { IN_MASK } from "./input";
 import { CAMPAIGN_LEVELS, type Level } from "./level";
 import { decodeRLE } from "./recorder";
-import { createSim, hashState, step } from "./sim";
+import { chooseChest, createSim, hashState, step, type SimState } from "./sim";
 
 export const MAX_LEVEL_FRAMES = 36_000; // ten minutes per world
 export const MAX_RLE_VALUES = 200_000;
-export const GAME_VERSION = "8";
+export const GAME_VERSION = "11";
 
 export function assertCurrentGameVersion(version: string) {
   if (version !== GAME_VERSION) throw new Error("تغيّرت قواعد اللعبة؛ حدّث الصفحة وابدأ جولة جديدة");
@@ -15,12 +16,17 @@ export interface SegmentPayload {
   levelId: string;
   inputRle: number[];
   finalHash: string;
+  /** One offered-index array per chest opened inside the level, in appearance order. */
+  picks: number[][];
+  /** Offered indices selected in the end/boss chest after the final recorded frame. */
+  exitPick: number[];
 }
 
 export interface VerifiedSegment extends SegmentPayload {
   levelIndex: number;
   finishFrame: number;
   deaths: number;
+  loadout: Loadout;
 }
 
 export interface VerifiedRun {
@@ -54,15 +60,35 @@ export function decodeCheckedRle(rle: number[]): number[] {
   return decodeRLE(rle);
 }
 
+function applyPickGroup(s: SimState, choices: number[] | undefined) {
+  if (!Array.isArray(choices) || choices.length === 0 || s.pendingChest < 0) {
+    throw new Error("اختيار الصندوق ناقص أو زائد");
+  }
+  for (const index of choices) chooseChest(s, index);
+  if (s.pendingChest >= 0) throw new Error("اختيار الصندوق ناقص");
+}
+
 export function verifySegment(
   level: Level,
   payload: SegmentPayload,
   levelIndex: number,
+  initialLoadout: readonly number[] = emptyLoadout(),
 ): VerifiedSegment {
   if (payload.levelId !== level.id) throw new Error("ترتيب مراحل السبيد رن غير صحيح");
+  if (!Array.isArray(payload.picks) || !Array.isArray(payload.exitPick)) throw new Error("اختيارات البطاقات غير صالحة");
   const frames = decodeCheckedRle(payload.inputRle);
-  const finalState = createSim(level);
-  for (const input of frames) step(level, finalState, input);
+  const finalState = createSim(level, initialLoadout);
+  let pickCursor = 0;
+  for (const input of frames) {
+    if (finalState.pendingChest >= 0) {
+      if (finalState.finished) throw new Error("صندوق النهاية يجب أن يكون بعد نهاية السجل");
+      applyPickGroup(finalState, payload.picks[pickCursor++]);
+    }
+    step(level, finalState, input);
+  }
+  if (finalState.pendingChest >= 0 && !finalState.finished) {
+    applyPickGroup(finalState, payload.picks[pickCursor++]);
+  }
   if (
     !finalState.finished ||
     finalState.finishFrame !== frames.length ||
@@ -70,25 +96,36 @@ export function verifySegment(
   ) {
     throw new Error("المرحلة لم تُنهَ في نهاية السجل");
   }
+  if (finalState.pendingChest >= 0) applyPickGroup(finalState, payload.exitPick);
+  else if (payload.exitPick.length !== 0) throw new Error("اختيار صندوق النهاية زائد");
+  if (pickCursor !== payload.picks.length) throw new Error("اختيار صندوق داخل المرحلة زائد");
   const actualHash = hashState(finalState);
   if (actualHash !== payload.finalHash) throw new Error("الإعادة لا تطابق نتيجة المرحلة");
   return {
     ...payload,
     inputRle: [...payload.inputRle],
+    picks: payload.picks.map(choices => [...choices]),
+    exitPick: [...payload.exitPick],
     levelIndex,
     finishFrame: finalState.finishFrame,
     deaths: finalState.deaths,
+    loadout: [...finalState.loadout],
   };
 }
 
-/** Replays every official world and derives the result entirely from the inputs. */
+/** Replays every official entry and carries only verified card picks into the next one. */
 export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
   if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس ومواجهة أبوخشم");
-  const segments = payloads.map((payload, index) => {
+  const segments: VerifiedSegment[] = [];
+  let loadout = normalizeLoadout();
+  for (let index = 0; index < payloads.length; index++) {
+    const payload = payloads[index];
     const level = CAMPAIGN_LEVELS[index];
-    if (!level) throw new Error("المرحلة غير موجودة");
-    return verifySegment(level, payload, index);
-  });
+    if (!payload || !level) throw new Error("المرحلة غير موجودة");
+    const segment = verifySegment(level, payload, index, loadout);
+    segments.push(segment);
+    loadout = segment.loadout;
+  }
   return {
     segments,
     totalFrames: segments.reduce((sum, segment) => sum + segment.finishFrame, 0),

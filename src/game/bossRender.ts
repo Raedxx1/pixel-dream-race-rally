@@ -3,6 +3,7 @@ import { bossNose, BOSS_RULES, type BossState, type BossArena } from "./boss";
 import { cinematicLine, CINEMATIC_LINE_COUNT, type BossCinematic } from "./bossCinematic";
 import { getSkinCanvas } from "./skinSprites";
 import { skinById, type SkinId } from "./skins";
+import { drawBossScenery } from "./bossScenery";
 
 let palette: BossPalette | null = null;
 function colors(): BossPalette {
@@ -163,28 +164,10 @@ function drawFx(ctx: CanvasRenderingContext2D, arena: BossArena, b: BossState, f
   }
   ctx.restore();
 }
-export function drawBossArena(ctx: CanvasRenderingContext2D, arena: BossArena, b: BossState, frame: number) {
-  const P = colors(); const middle = (arena.left + arena.right) / 2;
+export function drawBossArena(ctx: CanvasRenderingContext2D, arena: BossArena, b: BossState, frame: number, reduced = false) {
+  const P = colors();
   ctx.save();
-  // A carved throne arch, draped shemagh banners, chains and incense braziers.
-  ctx.fillStyle = P.arena; ctx.fillRect(arena.left, 0, arena.right - arena.left, arena.floor);
-  for (const x of [arena.left + 12, middle - 62, middle + 62, arena.right - 12]) {
-    ctx.fillStyle = P.stone; ctx.fillRect(x - 6, 30, 12, arena.floor - 30);
-    ctx.fillStyle = P.gold; ctx.fillRect(x - 7, 31, 14, 2); ctx.fillRect(x - 8, arena.floor - 7, 16, 4);
-    ctx.strokeStyle = P.stone; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - 6, 32); ctx.lineTo(middle, 5); ctx.lineTo(x + 6, 32); ctx.stroke();
-  }
-  for (const x of [middle - 96, middle + 96]) {
-    ctx.fillStyle = P.red; ctx.beginPath(); ctx.moveTo(x - 18, 40); ctx.lineTo(x + 18, 40); ctx.lineTo(x + 18, 118); ctx.lineTo(x, 132); ctx.lineTo(x - 18, 118); ctx.fill();
-    ctx.fillStyle = P.cloth; for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) ctx.fillRect(x - 14 + j * 8 + i % 2 * 2, 48 + i * 13, 4, 3);
-    ctx.strokeStyle = P.gold; ctx.lineWidth = 1; ctx.strokeRect(x - 17, 41, 34, 73);
-  }
-  ctx.strokeStyle = P.gold; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(middle, 73, 28, 0, Math.PI * 2); ctx.stroke();
-  ctx.font = "bold 10px Cairo"; ctx.fillStyle = P.gold; ctx.textAlign = "center"; ctx.fillText("سيّد الشمّ", middle, 77);
-  for (const x of [arena.left + 38, arena.right - 38]) {
-    ctx.fillStyle = P.stone; ctx.fillRect(x - 7, arena.floor - 25, 14, 25);
-    ctx.fillStyle = P.gold; ctx.fillRect(x - 10, arena.floor - 26, 20, 4);
-    ctx.fillStyle = P.glow; ctx.beginPath(); ctx.ellipse(x + Math.sin(frame / 8) * 2, arena.floor - 33, 4, 10, 0, 0, Math.PI * 2); ctx.fill();
-  }
+  drawBossScenery(ctx, arena, b, frame, reduced);
   ctx.fillStyle = P.gold; ctx.globalAlpha = .25; ctx.fillRect(arena.left, arena.floor - 1, arena.right - arena.left, 1); ctx.globalAlpha = 1;
   if (b.phase !== "dormant" && b.phase !== "defeated") {
     // The visible exit seal matches the simulation's arena clamp.
@@ -248,7 +231,9 @@ export function drawBossCinematic(ctx: CanvasRenderingContext2D, scene: BossCine
   const P = colors(); const time = scene.elapsed / 1000; const line = cinematicLine(scene);
   ctx.save(); ctx.fillStyle = P.ink; ctx.globalAlpha = .72; ctx.fillRect(0, 0, width, height); ctx.globalAlpha = 1;
   ctx.translate((width - 480) / 2, (height - 270) / 2);
-  ctx.fillStyle = P.arena; ctx.fillRect(0, 34, 480, 155);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 34, 480, 155); ctx.clip();
+  drawBossScenery(ctx, { left: 0, right: 480, floor: 189 }, b, Math.floor(time * 60), reduced);
+  ctx.restore();
   ctx.strokeStyle = P.gold; ctx.lineWidth = 1; ctx.strokeRect(20, 43, 440, 138);
   // Animated character close-up: lunge entrance, bobbing angry nose, embarrassed defeat.
   const entrance = scene.kind === "defeat" ? 1 : Math.min(1, scene.elapsed / 1300);

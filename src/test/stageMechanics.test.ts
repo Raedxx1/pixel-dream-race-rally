@@ -17,9 +17,9 @@ describe("stage challenges", () => {
   it("keeps distinct compact worlds without multiplying the finale length", () => {
     expect(WORLDS.map(l => l.difficulty)).toEqual([1, 2, 3, 4, 5]);
     expect(WORLDS.map(l => l.mechanics?.switches.length)).toEqual([1, 1, 1, 1, 1]);
-    expect(WORLDS.map(l => l.mechanics?.lasers.length)).toEqual([0, 3, 0, 4, 0]);
+    expect(WORLDS.map(l => l.mechanics?.lasers.length)).toEqual([0, 3, 2, 4, 0]);
     for (const world of WORLDS) expect(world.width).toBeLessThanOrEqual(290);
-    expect(WORLDS.map(world => world.width)).toEqual([165, 223, 206, 219, 252]);
+    expect(WORLDS.map(world => world.width)).toEqual([165, 191, 206, 219, 252]);
   });
   it("keeps all five complete maps and their goals within the builder capacity", () => {
     for (const world of WORLDS) {

@@ -11,7 +11,9 @@ const PAGE_SIZE = 50;
 const segmentSchema = z.object({
   levelId: z.string().max(20),
   inputRle: z.array(z.number().int().nonnegative()).max(200_000),
-  finalHash: z.string().min(1).max(500),
+  finalHash: z.string().min(1).max(2000),
+  picks: z.array(z.array(z.number().int().min(0).max(4)).max(2)).max(8),
+  exitPick: z.array(z.number().int().min(0).max(4)).max(2),
 });
 
 function publicClient(url: string, key: string) {
@@ -76,7 +78,7 @@ export const submitSpeedrun = createServerFn({ method: "POST" })
     z.object({
       runId: z.string().uuid(),
       videoPath: z.string().min(10).max(300),
-      segments: z.array(segmentSchema).length(5),
+      segments: z.array(segmentSchema).length(6),
     }),
   )
   .handler(async ({ data, context }) => {

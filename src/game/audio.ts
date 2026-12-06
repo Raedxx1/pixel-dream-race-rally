@@ -154,12 +154,54 @@ class GameAudio {
     src.start(at);
   }
 
-  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill") {
+  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill" | "shot" | "charge" | "finisher" | "chestOpen" | "cardFlip" | "rareReveal" | "legendary" | "cardPick" | "shield" | "earthquake" | "fallSave") {
     const ctx = this.ctx;
     const out = this.sfxGain;
     if (!ctx || !out || this.settings.sfx === 0) return;
     const t = ctx.currentTime;
     switch (kind) {
+      case "chestOpen":
+        this.noise(out, t, 0.18, 0.45, 900);
+        this.note(out, "square", 180, t, 0.16, 0.35, 520);
+        this.note(out, "triangle", 520, t + 0.12, 0.18, 0.35, 1040);
+        break;
+      case "cardFlip":
+        [660, 880, 1100].forEach((f, i) => this.note(out, "square", f, t + i * 0.045, 0.08, 0.18));
+        break;
+      case "rareReveal":
+        [523, 784, 1175].forEach((f, i) => this.note(out, "triangle", f, t + i * 0.06, 0.16, 0.28));
+        break;
+      case "legendary":
+        [523, 659, 784, 1046, 1318].forEach((f, i) => this.note(out, i % 2 ? "square" : "triangle", f, t + i * 0.07, 0.22, 0.35));
+        this.noise(out, t + 0.12, 0.22, 0.22, 3000);
+        break;
+      case "cardPick":
+        [740, 990, 1480].forEach((f, i) => this.note(out, "square", f, t + i * 0.035, 0.12, 0.26, f * 1.2));
+        break;
+      case "shield":
+        this.note(out, "sine", 340, t, 0.2, 0.5, 1100);
+        this.note(out, "square", 880, t + 0.03, 0.12, 0.18, 440);
+        break;
+      case "earthquake":
+        this.noise(out, t, 0.36, 0.8, 500);
+        this.note(out, "sawtooth", 110, t, 0.32, 0.55, 38);
+        break;
+      case "fallSave":
+        this.note(out, "triangle", 220, t, 0.3, 0.45, 1320);
+        this.note(out, "sine", 880, t + 0.1, 0.2, 0.3, 1760);
+        break;
+      case "shot":
+        this.note(out, "square", 1200, t, 0.10, 0.25, 320);
+        break;
+      case "charge":
+        this.note(out, "triangle", 480, t, 0.18, 0.4, 960);
+        this.note(out, "sine", 960, t + 0.10, 0.15, 0.3, 1440);
+        break;
+      case "finisher":
+        this.noise(out, t, 0.32, 0.8, 1800);
+        this.note(out, "sawtooth", 240, t, 0.30, 0.5, 45);
+        this.note(out, "square", 1500, t, 0.16, 0.2, 300);
+        break;
       case "jump":
         this.note(out, "square", 330, t, 0.12, 0.5, 660);
         break;

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { IN_RIGHT } from "@/game/input";
 import { WORLDS, type Level } from "@/game/level";
 import { encodeRLE } from "@/game/recorder";
-import { createSim, hashState, step } from "@/game/sim";
+import { chooseChest, createSim, hashState, step } from "@/game/sim";
 import { MAX_LEVEL_FRAMES, verifySegment, verifySpeedrun } from "@/game/run";
 
 const tinyGoal: Level = {
@@ -32,7 +32,7 @@ describe("official run verification", () => {
     expect(finalState.finished).toBe(true);
     const result = verifySegment(
       tinyGoal,
-      { levelId: "tiny", inputRle: encodeRLE(frames), finalHash: hashState(finalState) },
+      { levelId: "tiny", inputRle: encodeRLE(frames), finalHash: hashState(finalState), picks: [], exitPick: [] },
       0,
     );
     expect(result.finishFrame).toBe(1);
@@ -47,7 +47,7 @@ describe("official run verification", () => {
     expect(() =>
       verifySegment(
         level,
-        { levelId: level.id, inputRle: encodeRLE(frames), finalHash: hashState(finalState) },
+        { levelId: level.id, inputRle: encodeRLE(frames), finalHash: hashState(finalState), picks: [], exitPick: [] },
         0,
       ),
     ).toThrow("المرحلة لم تُنهَ");
@@ -57,12 +57,34 @@ describe("official run verification", () => {
     expect(() => verifySpeedrun([])).toThrow("المراحل الخمس");
   });
 
+  it("accepts a valid exit card and includes it in the verified loadout", () => {
+    const level = { ...tinyGoal, id: "w1" };
+    const state = createSim(level);
+    step(level, state, 0);
+    expect(state.pendingOffer).toHaveLength(3);
+    chooseChest(state, 0);
+    const result = verifySegment(level, { levelId: "w1", inputRle: [0, 1], finalHash: hashState(state), picks: [], exitPick: [0] }, 0);
+    expect(result.loadout.reduce((sum, count) => sum + count, 0)).toBe(1);
+  });
+
+  it("rejects missing, extra and unoffered exit picks", () => {
+    const level = { ...tinyGoal, id: "w1" };
+    const state = createSim(level);
+    step(level, state, 0);
+    const base = { levelId: "w1", inputRle: [0, 1], finalHash: hashState(state), picks: [] };
+    expect(() => verifySegment(level, { ...base, exitPick: [] }, 0)).toThrow("ناقص");
+    expect(() => verifySegment(level, { ...base, exitPick: [0, 1] }, 0)).toThrow();
+    expect(() => verifySegment(level, { ...base, exitPick: [4] }, 0)).toThrow("غير معروض");
+    chooseChest(state, 0);
+    expect(() => verifySegment(level, { ...base, finalHash: hashState(state), picks: [[0]], exitPick: [0] }, 0)).toThrow("زائد");
+  });
+
   it("rejects input logs beyond the ten-minute world limit", () => {
     const level = WORLDS[0]!;
     expect(() =>
       verifySegment(
         level,
-        { levelId: level.id, inputRle: [0, MAX_LEVEL_FRAMES + 1], finalHash: "unused" },
+        { levelId: level.id, inputRle: [0, MAX_LEVEL_FRAMES + 1], finalHash: "unused", picks: [], exitPick: [] },
         0,
       ),
     ).toThrow("تجاوزت الحد");

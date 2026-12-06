@@ -36,7 +36,10 @@ export class PlayerAnimation {
     }
     const grounded = (p.onGround && p.vy >= 0) || (s.events & EV_LAND) !== 0;
     let st: PoseState;
-    if (s.zipline >= 0) st = "zipline";
+    if (p.recoil > 0) st = "finisher";
+    else if (p.rangedTimer > 0) st = "ranged";
+    else if (p.charge > 8) st = "charge";
+    else if (s.zipline >= 0) st = "zipline";
     else if (p.dashTimer > 0) st = p.crouched ? "slide" : "dash";
     else if (p.slideTimer > 0) st = "slide";
     else if (!grounded && p.wallDir !== 0 && dir === p.wallDir && p.vy > 0 && p.vx === 0 && p.wallJumpLock === 0) st = "wallslide";
@@ -51,7 +54,7 @@ export class PlayerAnimation {
     }
     const transient = st === this.transient && s.frame < this.until;
     const elapsed = s.frame - (transient ? this.started : this.actionStarted);
-    const ph = transient ? Math.min(7, Math.floor(elapsed * 8 / (this.until - this.started))) : st === "attack" ? Math.min(7, p.attackTimer - 1) : phaseFor(st, elapsed, p.vy);
+    const ph = st === "ranged" ? Math.min(7, Math.floor((12 - p.rangedTimer) * 8 / 12)) : st === "finisher" ? Math.min(7, Math.floor((16 - p.recoil) / 2)) : st === "charge" ? p.charge >= 30 ? 4 + Math.floor(s.frame / 5) % 4 : Math.min(4, Math.floor(p.charge * 5 / 30)) : transient ? Math.min(7, Math.floor(elapsed * 8 / (this.until - this.started))) : st === "attack" ? Math.min(7, p.attackTimer - 1) : phaseFor(st, elapsed, p.vy);
     this.pose = { st, ph };
     this.frame = s.frame;
     this.vx = p.vx;

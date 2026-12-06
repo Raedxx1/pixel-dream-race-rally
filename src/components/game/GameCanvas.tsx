@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
@@ -11,19 +11,22 @@ import {
   type ControlAction,
   type ControlSettings,
 } from "@/game/controls";
-import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
+import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_RANGED, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "@/game/input";
 import { TEST_ROOM, WORLDS, CAMPAIGN_LEVELS, PRACTICE_LEVELS, type Level } from "@/game/level";
 import { audio, loadAudioSettings, DEFAULT_AUDIO, type AudioSettings } from "@/game/audio";
 import { InputRecorder, verifyReplay } from "@/game/recorder";
 import { Renderer, VIEW_H, VIEW_W } from "@/game/render";
 import {
+  chooseChest,
   consumeSteps,
   createSim,
   formatTime,
   hashState,
   EV_ATTACK,
+  EV_PLAYER_SHOT, EV_CHARGE_READY, EV_FINISHER,
   EV_BOMB,
   EV_CHECKPOINT,
+  EV_CHEST_OPEN,
   EV_DASH,
   EV_DIE,
   EV_FINISH,
@@ -32,6 +35,9 @@ import {
   EV_SPRING,
   EV_SWITCH,
   EV_WALLJUMP,
+  EV_SHIELD_ABSORB,
+  EV_EARTHQUAKE,
+  EV_FALL_SAVE,
   PW,
   PH,
   SUB,
@@ -40,9 +46,16 @@ import {
 import { AR } from "@/game/strings.ar";
 import { RunVideoRecorder } from "@/game/video";
 import { DEFAULT_SKIN, SKINS, SKIN_STORAGE_KEY, isSkinId, skinById, type SkinId } from "@/game/skins";
+import { shouldPauseForFullscreenExit, shouldPauseForVisibility, type PauseReason } from "@/game/pause";
 import { BOSS_SEEN_KEY, cinematicLine, createCinematic, advanceCinematic, recordGameplayStep, type BossCinematic, type CinematicKind } from "@/game/bossCinematic";
 import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "@/game/boss";
 import { SkinPreview } from "./SkinPreview";
+import { MobileControls } from "./MobileControls";
+import { TouchSettings } from "./TouchSettings";
+import { ChestOverlay, CardIcon } from "./ChestOverlay";
+import { CARD_DEFS, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
+import { nextLevelLoadout } from "@/game/progression";
+import { TouchInputs, DEFAULT_TOUCH, loadTouchSettings, saveTouchSettings, type TouchSettings as TouchPreferences } from "@/game/touchControls";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
 import { beginSpeedrun, cancelSpeedrun, submitSpeedrun } from "@/lib/runs.functions";
@@ -55,6 +68,7 @@ const ACTION_INPUT: Record<ControlAction, number> = {
   jump: IN_JUMP,
   dash: IN_DASH,
   attack: IN_ATTACK,
+  ranged: IN_RANGED,
 };
 
 const ACTION_LABEL: Record<ControlAction, string> = {
@@ -64,7 +78,8 @@ const ACTION_LABEL: Record<ControlAction, string> = {
   down: "تحت",
   jump: "قفز",
   dash: "اندفاع",
-  attack: "ضرب",
+  attack: "ضرب / شحن",
+  ranged: "ضربة بعيدة",
 };
 
 function keysForAction(settings: ControlSettings, action: ControlAction): string[] {
@@ -175,6 +190,7 @@ interface Hud {
   kills: number;
   boost: number;
   switchMask: number;
+  loadout: number[];
 }
 
 type SubmissionState = "idle" | "starting" | "recording" | "uploading" | "pending" | "error";
@@ -191,12 +207,12 @@ const WELCOME_KEY = "xdm-welcome-seen-v1";
 
 export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gameRootRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef(0);
-  const touchRef = useRef(0);
-  const joystickRef = useRef<HTMLDivElement>(null);
-  const joystickKnobRef = useRef<HTMLDivElement>(null);
-  const joystickPointerRef = useRef<number | null>(null);
+  const touchInputsRef = useRef(new TouchInputs());
+  const [touchSettings, setTouchSettings] = useState<TouchPreferences>({ ...DEFAULT_TOUCH });
+  const [touchSettingsOpen, setTouchSettingsOpen] = useState(false);
   const aimPointerRef = useRef({ x: 0, y: 0, active: false });
   const aimCursorRef = useRef<HTMLDivElement>(null);
   const mouseButtonsRef = useRef(0);
@@ -206,6 +222,13 @@ export function GameCanvas() {
   const recRef = useRef(new InputRecorder());
   const rendererRef = useRef(new Renderer());
   const runningRef = useRef(false);
+  const pausedRef = useRef(false);
+  const wasFullscreenRef = useRef(false);
+  const [paused, setPaused] = useState(false);
+  const [pauseReason, setPauseReason] = useState<PauseReason>("manual");
+  const pauseReasonRef = useRef<PauseReason>("manual");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenMessage, setFullscreenMessage] = useState("");
   const skinRef = useRef<SkinId>(DEFAULT_SKIN);
   const [skinId, setSkinId] = useState<SkinId>(DEFAULT_SKIN);
   const [hoverSkin, setHoverSkin] = useState<SkinId | null>(null);
@@ -215,7 +238,8 @@ export function GameCanvas() {
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeOpenRef = useRef(false);
-  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0 });
+  const [combatHud, setCombatHud] = useState({ charge: 0, cooldown: 0 });
+  const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0, loadout: emptyLoadout() });
   const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
   const [controls, setControls] = useState<ControlSettings>(() => defaultControlSettings());
   const controlsRef = useRef(controls);
@@ -239,6 +263,12 @@ export function GameCanvas() {
   const bossIntroPlayedRef = useRef(false);
   const bossDefeatPlayedRef = useRef(false);
   const [bossHealth, setBossHealth] = useState<{ hp: number; playerHp: number } | null>(null);
+  const [chest, setChest] = useState<{ offer: number[]; picks: number[]; boss: boolean } | null>(null);
+  const levelPicksRef = useRef<number[][]>([]);
+  const exitPickRef = useRef<number[]>([]);
+  const chestSelectionRef = useRef<number[]>([]);
+  const initialLoadoutRef = useRef<Loadout>(emptyLoadout());
+  const inputBlockedRef = useRef(false);
 
   const finishCinematic = () => {
     const scene = cinematicRef.current;
@@ -247,7 +277,7 @@ export function GameCanvas() {
     }
     cinematicRef.current = null;
     rendererRef.current.cinematic = null;
-    keysRef.current = 0; touchRef.current = 0; mouseButtonsRef.current = 0;
+    keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
     setCinematic(null);
   };
   const beginCinematic = (kind: CinematicKind) => {
@@ -255,7 +285,7 @@ export function GameCanvas() {
     try { seen = localStorage.getItem(BOSS_SEEN_KEY) === "seen"; } catch { /* First encounter stays unskippable. */ }
     const scene = createCinematic(kind, skinById(skinRef.current).name, seen);
     cinematicRef.current = scene; rendererRef.current.cinematic = scene; setCinematic(scene);
-    keysRef.current = 0; touchRef.current = 0; mouseButtonsRef.current = 0;
+    keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
   };
   const nextCinematicLine = () => {
     const scene = cinematicRef.current;
@@ -268,6 +298,7 @@ export function GameCanvas() {
     const s = loadAudioSettings();
     setSound(s);
     audio.setSettings(s);
+    setTouchSettings(loadTouchSettings());
     const savedControls = loadControlSettings();
     controlsRef.current = savedControls;
     setControls(savedControls);
@@ -304,6 +335,11 @@ export function GameCanvas() {
       audio.stopMusic();
     };
   }, []);
+
+  const changeTouchSettings = (settings: TouchPreferences) => {
+    setTouchSettings(settings);
+    saveTouchSettings(settings);
+  };
 
   const changeSound = (patch: Partial<AudioSettings>) => {
     const next = { ...sound, ...patch };
@@ -354,16 +390,62 @@ export function GameCanvas() {
   const doneFrames = splits.reduce((a, s) => a + s.frames, 0);
   const doneDeaths = splits.reduce((a, s) => a + s.deaths, 0);
 
-  const loadLevel = useCallback((lv: Level) => {
-    cinematicRef.current = null; setCinematic(null); setBossHealth(null);
+  const pauseGame = useCallback((reason: PauseReason = "manual") => {
+    if (!runningRef.current || pausedRef.current) return;
+    pausedRef.current = true;
+    setPaused(true);
+    pauseReasonRef.current = reason;
+    setPauseReason(reason);
+    keysRef.current = 0;
+    touchInputsRef.current.clear();
+    mouseButtonsRef.current = 0;
+    videoRef.current?.pause();
+  }, []);
+
+  const resumeGame = useCallback(() => {
+    if (!pausedRef.current || document.hidden) return;
+    keysRef.current = 0;
+    touchInputsRef.current.clear();
+    mouseButtonsRef.current = 0;
+    pausedRef.current = false;
+    setPaused(false);
+    videoRef.current?.resume();
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    setFullscreenMessage("");
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      const target = gameRootRef.current;
+      if (!target?.requestFullscreen) {
+        setFullscreenMessage("متصفحك ما يدعم ملء الشاشة هنا. جرّب Chrome على الجوال.");
+        return;
+      }
+      await target.requestFullscreen({ navigationUI: "hide" });
+    } catch {
+      setFullscreenMessage("المتصفح رفض ملء الشاشة. اضغط الزر مرة ثانية أو جرّب Chrome.");
+    }
+  }, []);
+
+  const loadLevel = useCallback((lv: Level, initialLoadout: readonly number[] = emptyLoadout()) => {
+    pausedRef.current = false;
+    setPaused(false);
+    setFullscreenMessage("");
+    cinematicRef.current = null; setCinematic(null); setBossHealth(null); setChest(null);
+    levelPicksRef.current = []; exitPickRef.current = []; chestSelectionRef.current = [];
+    initialLoadoutRef.current = [...initialLoadout]; inputBlockedRef.current = false;
     bossIntroPlayedRef.current = false; bossDefeatPlayedRef.current = false;
     levelRef.current = lv;
-    simRef.current = createSim(lv);
+    simRef.current = createSim(lv, initialLoadout);
     recRef.current = new InputRecorder();
     rendererRef.current = new Renderer(skinRef.current);
     keysRef.current = 0;
+    touchInputsRef.current.clear();
     runningRef.current = true;
-    setHud({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0 });
+    setHud({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0, loadout: [...initialLoadout] });
     setScreen({ kind: "play" });
     audio.playMusic(lv.theme);
   }, []);
@@ -489,6 +571,9 @@ export function GameCanvas() {
   const toMenu = useCallback(() => {
     cinematicRef.current = null; rendererRef.current.cinematic = null; setCinematic(null);
     runningRef.current = false;
+    pausedRef.current = false;
+    setPaused(false);
+    setFullscreenMessage("");
     cancelActiveRun();
     setScreen({ kind: "menu" });
     audio.playMusic("menu");
@@ -504,14 +589,14 @@ export function GameCanvas() {
     }
     setLevelIdx(ni);
     if (mode === "practice") setSplits([]);
-    loadLevel(lv);
+    loadLevel(lv, nextLevelLoadout(mode, simRef.current.loadout));
   }, [levelIdx, levels, mode, loadLevel, toMenu]);
 
   const restart = useCallback(() => {
     if (mode === "speedrun") void startSpeedrun();
     else {
       setSplits([]);
-      loadLevel(level);
+      loadLevel(level, initialLoadoutRef.current);
     }
   }, [mode, level, startSpeedrun, loadLevel]);
 
@@ -526,6 +611,8 @@ export function GameCanvas() {
           levelId: level.id,
           inputRle: recRef.current.encode(),
           finalHash: hashState(simRef.current),
+          picks: levelPicksRef.current.map(choices => [...choices]),
+          exitPick: [...exitPickRef.current],
         });
       }
       if (isLast) {
@@ -544,11 +631,40 @@ export function GameCanvas() {
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
 
+  const selectChestCard = useCallback((index: number) => {
+    const s = simRef.current;
+    if (s.pendingChest < 0 || s.pendingOffer[index] === undefined) return;
+    const wasFinished = s.finished;
+    chooseChest(s, index);
+    const selection = [...chestSelectionRef.current, index];
+    chestSelectionRef.current = selection;
+    rendererRef.current.onEvents(s, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    setHud(current => ({ ...current, loadout: [...s.loadout] }));
+    if (s.pendingChest >= 0) {
+      setChest({ offer: [...s.pendingOffer], picks: [...s.pendingPicks], boss: s.pendingOffer.length === 5 });
+      return;
+    }
+    if (wasFinished) exitPickRef.current = selection;
+    else levelPicksRef.current.push(selection);
+    chestSelectionRef.current = [];
+    setChest(null);
+    keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
+    inputBlockedRef.current = true;
+    if (wasFinished) {
+      onFinishRef.current({
+        name: levelRef.current.name,
+        frames: s.finishFrame,
+        deaths: s.deaths,
+        verified: verifyReplay(levelRef.current, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current),
+      });
+    }
+  }, []);
+
   // keyboard
   const screenRef = useRef(screen);
   screenRef.current = screen;
-  const actionsRef = useRef({ restart, toMenu, nextLevel, startSpeedrun });
-  actionsRef.current = { restart, toMenu, nextLevel, startSpeedrun };
+  const actionsRef = useRef({ restart, toMenu, nextLevel, startSpeedrun, pauseGame, resumeGame });
+  actionsRef.current = { restart, toMenu, nextLevel, startSpeedrun, pauseGame, resumeGame };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const rebinding = bindingKeyRef.current;
@@ -569,12 +685,32 @@ export function GameCanvas() {
         if (!e.repeat) nextCinematicLine();
         return;
       }
+      if (simRef.current.pendingChest >= 0) {
+        if (e.code === "Escape") e.preventDefault();
+        return;
+      }
       if (e.code === "Escape") {
         if (welcomeOpenRef.current) {
           dismissWelcome();
           return;
         }
-        actionsRef.current.toMenu();
+        e.preventDefault();
+        if (sc === "play" && runningRef.current) {
+          if (pausedRef.current) {
+            // Some browsers dispatch the same Escape after fullscreenchange.
+            // Consume it once instead of instantly undoing the automatic pause.
+            if (pauseReasonRef.current === "fullscreen") {
+              pauseReasonRef.current = "manual";
+              setPauseReason("manual");
+            } else {
+              actionsRef.current.resumeGame();
+            }
+          } else {
+            actionsRef.current.pauseGame("manual");
+          }
+        } else {
+          actionsRef.current.toMenu();
+        }
         return;
       }
       if (
@@ -614,14 +750,33 @@ export function GameCanvas() {
     const blur = () => {
       keysRef.current = 0;
       mouseButtonsRef.current = 0;
+      actionsRef.current.pauseGame("background");
+    };
+    const visibility = () => {
+      if (shouldPauseForVisibility(document.hidden)) actionsRef.current.pauseGame("background");
+    };
+    const pagehide = () => actionsRef.current.pauseGame("background");
+    const fullscreen = () => {
+      const active = document.fullscreenElement !== null;
+      if (shouldPauseForFullscreenExit(wasFullscreenRef.current, active)) {
+        actionsRef.current.pauseGame("fullscreen");
+      }
+      wasFullscreenRef.current = active;
+      setIsFullscreen(active);
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
+    window.addEventListener("pagehide", pagehide);
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("fullscreenchange", fullscreen);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
+      window.removeEventListener("pagehide", pagehide);
+      document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("fullscreenchange", fullscreen);
     };
   }, []);
 
@@ -650,13 +805,16 @@ export function GameCanvas() {
       const padRight = (pad?.axes[0] ?? 0) > 0.55 || !!pad?.buttons[padMap.right]?.pressed;
       const padUp = (pad?.axes[1] ?? 0) < -0.55 || !!pad?.buttons[padMap.up]?.pressed;
       const padDown = (pad?.axes[1] ?? 0) > 0.55 || !!pad?.buttons[padMap.down]?.pressed;
-      if (!runningRef.current && pad) {
+      if ((!runningRef.current || pausedRef.current) && pad) {
         if (padConfirm && !uiPad.confirm) {
           const buttons = Array.from(areaRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
           const focused = buttons.find((button) => button === document.activeElement);
           (focused ?? buttons[0])?.click();
         }
-        if (padBack && !uiPad.back && screenRef.current.kind !== "menu") actionsRef.current.toMenu();
+        if (padBack && !uiPad.back && screenRef.current.kind !== "menu") {
+          if (pausedRef.current) actionsRef.current.resumeGame();
+          else actionsRef.current.toMenu();
+        }
         const navDirection =
           !uiPad.right && padRight || !uiPad.down && padDown ? 1 :
           !uiPad.left && padLeft || !uiPad.up && padUp ? -1 : 0;
@@ -668,12 +826,16 @@ export function GameCanvas() {
           }
         }
       }
-      if (runningRef.current && cinematicRef.current) {
+      if (runningRef.current && pausedRef.current) {
+        acc = 0;
+      } else if (runningRef.current && cinematicRef.current) {
         acc = 0;
         const scene = cinematicRef.current;
         scene.elapsed += dt;
         if (padConfirm && !uiPad.confirm) nextCinematicLine();
         if (++hudTick % 6 === 0 && cinematicRef.current) setCinematic({ ...cinematicRef.current });
+      } else if (runningRef.current && s.pendingChest >= 0) {
+        acc = 0;
       } else if (runningRef.current) {
         acc += dt;
         const { steps, rest } = consumeSteps(acc);
@@ -682,15 +844,22 @@ export function GameCanvas() {
           if (s.finished) break;
           const gamepadInput = readGamepadInput(controlsRef.current);
           const mouseInput = readMouseInput(controlsRef.current, mouseButtonsRef.current);
-          let input = keysRef.current | touchRef.current | gamepadInput | mouseInput;
+          let input = keysRef.current | touchInputsRef.current.consume() | gamepadInput | mouseInput;
+          if (inputBlockedRef.current) {
+            input = 0;
+            if ((keysRef.current | gamepadInput | mouseInput) === 0) inputBlockedRef.current = false;
+          }
           // A controller's own direction wins; use mouse aim only for keyboard/mouse attacks.
-          const keyboardMouseAttack = ((keysRef.current | mouseInput) & IN_ATTACK) !== 0;
+          const keyboardMouseAttack = ((keysRef.current | mouseInput) & (IN_ATTACK | IN_RANGED)) !== 0 || s.player.charge > 0;
           if (controlsRef.current.mouseAim && gamepadInput === 0 && keyboardMouseAttack) {
             input |= readMouseAimInput(canvas, s, rendererRef.current, aimPointerRef.current);
           }
           recordGameplayStep(lv, s, recRef.current, input, cinematicRef.current);
           rendererRef.current.onEvents(s, reduced);
           const ev = s.events;
+          if (ev & EV_FINISHER) audio.sfx("finisher");
+          else if (ev & EV_PLAYER_SHOT) audio.sfx("shot");
+          if (ev & EV_CHARGE_READY) audio.sfx("charge");
           if (ev & EV_ATTACK) audio.sfx("punch");
           if (ev & EV_KILL) audio.sfx("kill");
           if (ev & EV_BOMB) audio.sfx("boom");
@@ -704,14 +873,23 @@ export function GameCanvas() {
           if (ev & EV_BOSS_HURT) audio.sfx("die");
           if (ev & EV_BOSS_DEFEAT) audio.sfx("finish");
           if (ev & EV_FINISH) audio.sfx("finish");
-          if (s.events & EV_FINISH) {
+          if (ev & EV_SHIELD_ABSORB) audio.sfx("shield");
+          if (ev & EV_EARTHQUAKE) audio.sfx("earthquake");
+          if (ev & EV_FALL_SAVE) audio.sfx("fallSave");
+          if ((ev & EV_CHEST_OPEN) !== 0 && s.pendingChest >= 0) {
+            chestSelectionRef.current = [];
+            setChest({ offer: [...s.pendingOffer], picks: [...s.pendingPicks], boss: s.pendingOffer.length === 5 });
+            acc = 0;
+          }
+          if (s.events & EV_FINISH && s.pendingChest < 0) {
             onFinishRef.current({
               name: lv.name,
               frames: s.finishFrame,
               deaths: s.deaths,
-              verified: verifyReplay(lv, recRef.current.frames, hashState(s)),
+              verified: verifyReplay(lv, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current),
             });
           }
+          if (s.pendingChest >= 0) { acc = 0; break; }
           if (s.boss && s.boss.phase !== "dormant" && !bossIntroPlayedRef.current) {
             bossIntroPlayedRef.current = true; beginCinematic("intro"); acc = 0; break;
           }
@@ -720,7 +898,8 @@ export function GameCanvas() {
           }
         }
         if (++hudTick % 6 === 0) {
-          setHud({ frames: s.frame, deaths: s.deaths, kills: s.kills, boost: s.boost, switchMask: s.switchMask });
+          setCombatHud({ charge: s.player.charge, cooldown: s.player.finisherCooldown });
+          setHud({ frames: s.frame, deaths: s.deaths, kills: s.kills, boost: s.boost, switchMask: s.switchMask, loadout: [...s.loadout] });
           setBossHealth(s.boss && s.boss.phase !== "dormant" ? { hp: s.boss.hp, playerHp: s.boss.playerHp } : null);
         }
       } else acc = 0;
@@ -749,58 +928,6 @@ export function GameCanvas() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const touchBtn = (bit: number, glyph: string, ariaLabel: string, cls = "") => (
-    <Button
-      type="button"
-      aria-label={ariaLabel}
-      className={`touch-control-button flex size-full min-w-0 touch-none select-none items-center justify-center p-0 text-xl font-black text-white ${cls}`}
-      onPointerDown={(e) => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        touchRef.current |= bit;
-      }}
-      onPointerUp={() => (touchRef.current &= ~bit)}
-      onPointerCancel={() => (touchRef.current &= ~bit)}
-      onLostPointerCapture={() => (touchRef.current &= ~bit)}
-    >
-      {glyph}
-    </Button>
-  );
-
-  const updateJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const radius = Math.max(1, Math.min(rect.width, rect.height) / 2 - 18);
-    const dx = (e.clientX - (rect.left + rect.width / 2)) / radius;
-    const dy = (e.clientY - (rect.top + rect.height / 2)) / radius;
-    const distance = Math.hypot(dx, dy);
-    const x = distance > 1 ? dx / distance : dx;
-    const y = distance > 1 ? dy / distance : dy;
-    let directions = 0;
-    if (distance > 0.22) {
-      if (x < -0.3) directions |= IN_LEFT;
-      if (x > 0.3) directions |= IN_RIGHT;
-      if (y < -0.3) directions |= IN_UP;
-      if (y > 0.3) directions |= IN_DOWN;
-    }
-    const directionMask = IN_LEFT | IN_RIGHT | IN_UP | IN_DOWN;
-    touchRef.current = (touchRef.current & ~directionMask) | directions;
-    if (joystickKnobRef.current) {
-      joystickKnobRef.current.style.left = `${50 + x * 29}%`;
-      joystickKnobRef.current.style.top = `${50 + y * 29}%`;
-    }
-  };
-
-  const releaseJoystick = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (joystickPointerRef.current !== e.pointerId) return;
-    joystickPointerRef.current = null;
-    touchRef.current &= ~(IN_LEFT | IN_RIGHT | IN_UP | IN_DOWN);
-    if (joystickKnobRef.current) {
-      joystickKnobRef.current.style.left = "50%";
-      joystickKnobRef.current.style.top = "50%";
-    }
-  };
-
   const bigBtn =
     "rounded-xl bg-primary px-8 py-3 text-2xl font-black text-primary-foreground hover:brightness-110";
   const ghostBtn =
@@ -808,7 +935,7 @@ export function GameCanvas() {
   const menuBtn =
     "rounded-xl border-2 border-primary/50 bg-card/80 px-2 py-2 text-sm font-bold hover:border-primary hover:bg-card md:py-3 md:text-lg";
   const panel =
-    "absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-background/85 p-3 text-center backdrop-blur-sm";
+    "game-panel absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-background/85 p-3 text-center backdrop-blur-sm";
   const playing = screen.kind === "play";
   const totalFrames = mode === "speedrun" ? doneFrames + (playing ? hud.frames : 0) : hud.frames;
   const totalDeaths = (mode === "speedrun" ? doneDeaths : 0) + (playing ? hud.deaths : 0);
@@ -821,8 +948,8 @@ export function GameCanvas() {
   statsRef.current = { baseFrames: doneFrames, baseDeaths: doneDeaths, levelLabel };
 
   return (
-    <div className="relative h-full w-full min-h-0 overflow-hidden">
-      <div ref={areaRef} className="absolute inset-0">
+    <div ref={gameRootRef} className="game-root relative h-full w-full min-h-0 overflow-hidden bg-background" data-playing={playing && !cinematic} onContextMenu={e => { if (playing) e.preventDefault(); }}>
+      <div ref={areaRef} className="game-area absolute inset-0">
         <div
           className="relative h-full w-full overflow-hidden bg-background"
         >
@@ -866,6 +993,9 @@ export function GameCanvas() {
             aria-label="ساحة اللعب"
           />
 
+          {playing && chest && (
+            <ChestOverlay offer={chest.offer} picks={chest.picks} boss={chest.boss} loadout={[...simRef.current.loadout]} onPick={selectChestCard} />
+          )}
           {playing && cinematic && (
             <div className="pointer-events-none absolute inset-0 z-40" dir="rtl">
               <Button variant="ghost" aria-label="الجملة التالية" className="pointer-events-auto absolute inset-0 h-full w-full rounded-none bg-transparent p-0 hover:bg-transparent" onClick={nextCinematicLine}>
@@ -1034,6 +1164,9 @@ export function GameCanvas() {
                     />
                   </label>
                 ))}
+              </div>
+              <div className="w-full max-w-md border-y border-primary/30 py-3">
+                <TouchSettings settings={touchSettings} onChange={changeTouchSettings} />
               </div>
               <section className="w-full max-w-2xl rounded-xl border-2 border-primary/40 bg-card/90 p-2 text-start md:p-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1329,10 +1462,19 @@ export function GameCanvas() {
               <div className="pointer-events-none absolute left-2 top-10 rounded-lg bg-background/80 px-2 py-0.5 text-xs font-black shadow-lg md:left-3 md:top-14 md:px-3 md:py-1 md:text-sm">
                 <span className="text-muted-foreground">قتلى</span>{" "}
                 <span className="tabular-nums text-primary">{hud.kills}</span>{" "}
-                <span className="ml-1 text-emerald-300">+{hud.boost * 4}%</span>
+                <span className="ml-1 text-accent">+{Math.min(35, cardStats(hud.loadout).runPct + hud.boost * cardStats(hud.loadout).killBoostPct)}%</span>
               </div>
+              {hud.loadout.some(count => count > 0) && (
+                <div className="loadout-hud pointer-events-none absolute left-2 top-[4.4rem] flex max-w-56 flex-wrap gap-1 rounded-lg bg-background/80 p-1 md:left-3 md:top-[5.4rem]" aria-label="البطاقات الفعالة">
+                  {CARD_DEFS.map((card, index) => (hud.loadout[index] ?? 0) > 0 && (
+                    <span key={card.id} className="loadout-chip" data-rarity={card.rarity} title={`${card.name} ×${hud.loadout[index]}`} aria-label={`${card.name}، التكديس ${hud.loadout[index]}`}>
+                      <CardIcon id={card.id} /><b>{hud.loadout[index]}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
               <div
-                className="pointer-events-none absolute inset-x-0 bottom-20 flex justify-center md:bottom-3 [@media(pointer:coarse)]:bottom-20"
+                className="game-level-label pointer-events-none absolute inset-x-0 bottom-3 flex justify-center"
                 data-testid="hud-level"
               >
                 <span className="rounded-lg bg-background/70 px-2 py-0.5 text-xs font-bold text-muted-foreground md:text-sm">
@@ -1350,6 +1492,39 @@ export function GameCanvas() {
                 </div>
               )}
             </>
+          )}
+
+          {playing && paused && (
+            <div className="game-pause absolute inset-0 z-[70] flex flex-col items-center justify-center gap-3 overflow-y-auto bg-background/90 p-3 text-center backdrop-blur-sm">
+              <section role="dialog" aria-modal="true" aria-labelledby="pause-title" className="flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border-2 border-primary/50 bg-card/95 p-5 shadow-2xl">
+                <h2 id="pause-title" className="text-3xl font-black text-primary">⏸ {AR.pause}</h2>
+                <p className="text-sm font-bold text-muted-foreground">
+                  {pauseReason === "manual"
+                    ? "اللعب والمؤقت والفيديو متوقفين."
+                    : pauseReason === "fullscreen"
+                      ? "وقفنا اللعبة لأنك طلعت من ملء الشاشة."
+                      : "وقفنا اللعبة لأنك انتقلت لصفحة أو نافذة ثانية."}
+                </p>
+                <Button type="button" autoFocus onClick={resumeGame} className={`h-auto w-full ${bigBtn}`}>
+                  {AR.resume}
+                </Button>
+                <div className="grid w-full grid-cols-2 gap-2">
+                  <button type="button" onClick={() => void toggleFullscreen()} className="rounded-xl border-2 border-primary/50 bg-card/60 px-2 py-3 text-sm font-bold hover:bg-card md:text-base">
+                    {isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة ⛶"}
+                  </button>
+                  <button type="button" onClick={restart} disabled={submission === "starting"} className="rounded-xl border-2 border-primary/50 bg-card/60 px-2 py-3 text-sm font-bold hover:bg-card disabled:opacity-50 md:text-base">
+                    {AR.retry}
+                  </button>
+                </div>
+                <Button variant="outline" className="w-full min-h-11" aria-expanded={touchSettingsOpen} onClick={() => setTouchSettingsOpen(open => !open)}>تحكم الجوال</Button>
+                {touchSettingsOpen && <TouchSettings settings={touchSettings} onChange={changeTouchSettings} />}
+                <button type="button" onClick={toMenu} className="rounded-lg px-4 py-2 text-sm font-bold text-muted-foreground hover:bg-muted hover:text-foreground">
+                  {AR.menu}
+                </button>
+                {fullscreenMessage && <p role="alert" className="text-xs font-bold text-destructive">{fullscreenMessage}</p>}
+                <p className="hidden text-xs text-muted-foreground md:block">Esc للمتابعة</p>
+              </section>
+            </div>
           )}
 
           {screen.kind === "menu" && welcomeOpen && (
@@ -1443,39 +1618,35 @@ export function GameCanvas() {
           )}
         </div>
       </div>
-      {playing && !cinematic && (
-        <div dir="ltr" className="touch-controls absolute inset-0 z-50 hidden [@media(pointer:coarse)]:block">
-          <div
-            ref={joystickRef}
-            role="group"
-            aria-label="Movement joystick"
-            className="touch-joystick pointer-events-auto absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 grid touch-none place-items-center sm:left-5"
-            onPointerDown={(e) => {
-              if (joystickPointerRef.current !== null) return;
-              e.preventDefault();
-              joystickPointerRef.current = e.pointerId;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              updateJoystick(e);
-            }}
-            onPointerMove={(e) => {
-              if (joystickPointerRef.current === e.pointerId) updateJoystick(e);
-            }}
-            onPointerUp={releaseJoystick}
-            onPointerCancel={releaseJoystick}
-            onLostPointerCapture={releaseJoystick}
-          >
-            <span className="touch-joystick__axis touch-joystick__axis--horizontal" />
-            <span className="touch-joystick__axis touch-joystick__axis--vertical" />
-            <div ref={joystickKnobRef} className="touch-joystick__knob" />
+      {playing && !paused && !chest && (
+        <div dir="ltr" className="mobile-game-toolbar absolute left-1/2 z-[60] hidden -translate-x-1/2 flex-col items-center gap-1 [@media(pointer:coarse)]:flex">
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label="إيقاف مؤقت"
+              title="إيقاف مؤقت"
+              onClick={() => pauseGame("manual")}
+              className="size-12 rounded-full border border-primary/40 bg-background/85 p-0 text-xl font-black text-foreground shadow-lg"
+            >
+              Ⅱ
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label={isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"}
+              title={isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"}
+              onClick={() => void toggleFullscreen()}
+              className="size-12 rounded-full border border-primary/40 bg-background/85 p-0 text-2xl font-black text-foreground shadow-lg"
+            >
+              ⛶
+            </Button>
           </div>
-
-          <div className="touch-control-actions pointer-events-none absolute bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 grid size-[clamp(7.5rem,30vw,10rem)] grid-cols-2 grid-rows-2 gap-2 sm:right-5">
-            {touchBtn(IN_ATTACK, "✦", "Attack", "touch-control-button--attack")}
-            <span />
-            {touchBtn(IN_DASH, "⚡", "Dash", "touch-control-button--dash")}
-            {touchBtn(IN_JUMP, "↑", "Jump", "touch-control-button--jump")}
-          </div>
+          {fullscreenMessage && <p role="alert" className="max-w-56 rounded-lg bg-background/95 px-2 py-1 text-center text-[10px] font-bold text-destructive">{fullscreenMessage}</p>}
         </div>
+      )}
+      {playing && !cinematic && !paused && !chest && (
+        <MobileControls settings={touchSettings} inputs={touchInputsRef.current} charge={combatHud.charge} cooldown={combatHud.cooldown} />
       )}
     </div>
   );

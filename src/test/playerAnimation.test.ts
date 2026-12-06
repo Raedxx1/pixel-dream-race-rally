@@ -9,6 +9,29 @@ function state() {
 }
 
 describe("cosmetic action selection", () => {
+  it("keeps the charged character moving after readiness without advancing charge or changing replay state", () => {
+    const s = state(); s.player.charge = 30;
+    const animation = new PlayerAnimation();
+    const phases = new Set<number>();
+    for (let frame = 40; frame < 60; frame += 5) {
+      s.frame = frame;
+      const before = hashState(s);
+      const pose = animation.sample(s);
+      expect(pose.st).toBe("charge");
+      phases.add(pose.ph);
+      expect(s.player.charge).toBe(30);
+      expect(hashState(s)).toBe(before);
+    }
+    expect([...phases]).toEqual([4, 5, 6, 7]);
+  });
+  it("selects distinct melee, ranged, charge and finisher animations without changing the sim", () => {
+    for (const [field, value, pose] of [["attackTimer", 3, "attack"], ["rangedTimer", 12, "ranged"], ["charge", 30, "charge"], ["recoil", 16, "finisher"]] as const) {
+      const s = state(); s.player[field] = value;
+      const before = hashState(s);
+      expect(new PlayerAnimation().sample(s).st).toBe(pose);
+      expect(hashState(s)).toBe(before);
+    }
+  });
   it("uses the rope pose for every skin while attached without changing simulation", () => {
     const s = state(); s.zipline = 0;
     const before = hashState(s);

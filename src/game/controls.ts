@@ -1,4 +1,4 @@
-export const CONTROL_ACTIONS = ["left", "right", "up", "down", "jump", "dash", "attack"] as const;
+export const CONTROL_ACTIONS = ["left", "right", "up", "down", "jump", "dash", "attack", "ranged"] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 
 export interface ControlSettings {
@@ -20,6 +20,7 @@ export const DEFAULT_CONTROLS: ControlSettings = {
     jump: ["Space", "KeyZ"],
     dash: ["ShiftLeft", "ShiftRight", "KeyX"],
     attack: ["KeyE"],
+    ranged: ["KeyQ"],
   },
   mouse: {
     left: null,
@@ -29,6 +30,7 @@ export const DEFAULT_CONTROLS: ControlSettings = {
     jump: null,
     dash: null,
     attack: 0,
+    ranged: 2,
   },
   gamepad: {
     left: 14,
@@ -38,6 +40,7 @@ export const DEFAULT_CONTROLS: ControlSettings = {
     jump: 0,
     dash: 1,
     attack: 2,
+    ranged: 3,
   },
   mouseAim: false,
   showAimCursor: true,

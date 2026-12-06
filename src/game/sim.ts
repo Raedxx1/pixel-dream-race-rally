@@ -1,9 +1,11 @@
 // Deterministic fixed-step simulation (60 steps/s). Integer math only:
 // positions and velocities are in subpixels (1px = 256). No clocks, no randomness.
-import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
+import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_RANGED, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
 import { TILE, tileAt, type Level } from "./level";
 import { collisionLevel, gateOpen, pressStageSwitches, stageHits, ziplinePoint } from "./stageMechanics";
-import { createBoss, hashBoss, updateBoss, type BossState } from "./boss";
+import { bossBody, damageBoss, createBoss, hashBoss, updateBoss, type BossState } from "./boss";
+import { CAMPAIGN_LEVELS } from "./level";
+import { CARD_SEASON_SEED, addCard, cardStats, chestPickCount, emptyLoadout, normalizeLoadout, rollOffer, type Loadout } from "./cards";
 
 export const SUB = 256;
 export const STEP_HZ = 60;
@@ -43,6 +45,14 @@ export const C = {
   respawnFrames: 30,
   attackCooldown: 24,
   attackFrames: 10,
+  chargeFrames: 30,
+  finisherCooldown: 180,
+  shotSpeed: 1536,
+  chargedSpeed: 2048,
+  shotLife: 45,
+  chargedLife: 12,
+  rangedCooldown: 24,
+  rangedFrames: 12,
 } as const;
 
 // Shared attack timings and geometry: renderer and replay use the same values.
@@ -69,6 +79,14 @@ export const EV_KILL = 2048;
 export const EV_ENEMY_HIT = 4096;
 export const EV_SHOT_BREAK = 8192;
 export const EV_SWITCH = 16384;
+export const EV_PLAYER_SHOT = 262144;
+export const EV_CHARGE_READY = 524288;
+export const EV_FINISHER = 1048576;
+export const EV_SHIELD_ABSORB = 2097152;
+export const EV_CHEST_OPEN = 4194304;
+export const EV_CARD_PICK = 8388608;
+export const EV_FALL_SAVE = 16777216;
+export const EV_EARTHQUAKE = 33554432;
 
 export interface Player {
   x: number;
@@ -92,6 +110,11 @@ export interface Player {
   attackHit: boolean;
   attackDirX: number;
   attackDirY: number;
+  charge: number;
+  finisherCooldown: number;
+  recoil: number;
+  rangedTimer: number;
+  rangedCooldown: number;
 }
 
 export type EnemyKind = "brute" | "flyer";
@@ -112,6 +135,8 @@ export interface Enemy {
   cooldown: number;
   aimX: number;
   aimY: number;
+  hp?: number;
+  hurt?: number;
   arenaId?: number;
 }
 
@@ -121,6 +146,11 @@ export interface EnemyShot {
   vx: number;
   vy: number;
   life: number;
+}
+
+export interface PlayerShot extends EnemyShot {
+  charged: boolean;
+  hitEnemies: number[];
 }
 
 export interface SimState {
@@ -137,6 +167,7 @@ export interface SimState {
   events: number;
   enemies: Enemy[];
   shots: EnemyShot[];
+  playerShots: PlayerShot[];
   kills: number;
   boost: number;
   combatX: number;
@@ -149,6 +180,20 @@ export interface SimState {
   zipProgress: number;
   zipCooldown: number;
   boss: BossState | null;
+  loadout: Loadout;
+  shields: number;
+  invuln: number;
+  claimedChestMask: number;
+  lastSafeX: number;
+  lastSafeY: number;
+  pendingChest: number;
+  pendingOffer: number[];
+  pendingPicks: number[];
+  chestX: number;
+  chestY: number;
+  fallSaveReady: boolean;
+  quakeArmed: boolean;
+  bossHits: number;
 }
 
 function spawnPlayer(tx: number, ty: number): Player {
@@ -174,6 +219,7 @@ function spawnPlayer(tx: number, ty: number): Player {
     attackHit: false,
     attackDirX: 1,
     attackDirY: 0,
+    charge: 0, finisherCooldown: 0, recoil: 0, rangedTimer: 0, rangedCooldown: 0,
   };
 }
 
@@ -311,10 +357,13 @@ function spawnEnemies(level: Level): Enemy[] {
   return enemies;
 }
 
-export function createSim(level: Level): SimState {
+export function createSim(level: Level, loadout: readonly number[] = emptyLoadout()): SimState {
+  const cards = normalizeLoadout(loadout);
+  const stats = cardStats(cards);
+  const start = spawnPlayer(level.startX, level.startY);
   return {
     frame: 0,
-    player: spawnPlayer(level.startX, level.startY),
+    player: start,
     prevInput: 0,
     checkX: level.startX,
     checkY: level.startY,
@@ -326,6 +375,7 @@ export function createSim(level: Level): SimState {
     events: 0,
     enemies: spawnEnemies(collisionLevel(level, 0)),
     shots: [],
+    playerShots: [],
     kills: 0,
     boost: 0,
     combatX: 0,
@@ -338,6 +388,20 @@ export function createSim(level: Level): SimState {
     zipProgress: 0,
     zipCooldown: 0,
     boss: level.boss ? createBoss(level.boss) : null,
+    loadout: cards,
+    shields: stats.shieldCapacity,
+    invuln: 0,
+    claimedChestMask: 0,
+    lastSafeX: start.x,
+    lastSafeY: start.y,
+    pendingChest: -1,
+    pendingOffer: [],
+    pendingPicks: [],
+    chestX: 0,
+    chestY: 0,
+    fallSaveReady: stats.fallSave,
+    quakeArmed: false,
+    bossHits: 0,
   };
 }
 
@@ -418,6 +482,18 @@ function overlapsTile(level: Level, b: Box, ch: string, lowerHalf: boolean): num
   return -1;
 }
 
+function hurtPlayer(s: SimState): boolean {
+  if (s.deadTimer > 0 || s.invuln > 0) return false;
+  if (s.shields > 0) {
+    s.shields--;
+    s.invuln = 72;
+    s.events |= EV_SHIELD_ABSORB;
+    return false;
+  }
+  die(s);
+  return true;
+}
+
 function die(s: SimState) {
   if (s.deadTimer > 0) return;
   s.deaths += 1;
@@ -425,6 +501,8 @@ function die(s: SimState) {
   s.events |= EV_DIE;
   s.player.vx = 0;
   s.player.vy = 0;
+  s.player.charge = 0;
+  s.playerShots = [];
 }
 
 function attackHitsBox(p: Player, box: Box, reach = 44, halfWidth = 10): boolean {
@@ -449,6 +527,7 @@ function killEnemy(s: SimState, e: Enemy) {
   e.timer = 24;
   s.kills += 1;
   s.boost = Math.min(5, s.boost + 1);
+  if (cardStats(s.loadout).chain) s.player.attackCooldown = 0;
   const b = enemyBox(e);
   s.combatX = b.x + Math.floor(b.w / 2);
   s.combatY = b.y + Math.floor(b.h / 2);
@@ -489,8 +568,55 @@ function breakShot(s: SimState, shot: EnemyShot) {
 
 function updatePlayerAttack(level: Level, s: SimState, input: number, pressed: number) {
   const p = s.player;
+  if (p.rangedTimer > 0) p.rangedTimer--;
+  if (p.rangedCooldown > 0) p.rangedCooldown--;
+  if (p.finisherCooldown > 0) p.finisherCooldown--;
+  if (p.recoil > 0) p.recoil--;
+  if ((input & IN_ATTACK) && p.finisherCooldown === 0) {
+    const previousCharge = p.charge;
+    p.charge = Math.min(C.chargeFrames, p.charge + 1);
+    if (previousCharge < C.chargeFrames && p.charge === C.chargeFrames) s.events |= EV_CHARGE_READY;
+  } else if (!(input & IN_ATTACK)) {
+    if (p.charge >= C.chargeFrames && p.finisherCooldown === 0) {
+      lockPlayerAim(p, input);
+      firePlayerShot(s, true);
+      p.finisherCooldown = C.finisherCooldown;
+      p.recoil = 16;
+      s.events |= EV_FINISHER;
+    }
+    p.charge = 0;
+  }
   if (p.attackCooldown > 0) p.attackCooldown--;
   if ((pressed & IN_ATTACK) !== 0 && p.attackCooldown === 0) {
+    lockPlayerAim(p, input);
+    p.attackTimer = 1;
+    p.attackCooldown = cardStats(s.loadout).attackCooldown;
+    p.attackHit = false;
+    s.events |= EV_ATTACK;
+  }
+  if ((pressed & IN_RANGED) !== 0 && p.rangedCooldown === 0) {
+    lockPlayerAim(p, input);
+    firePlayerShot(s, false);
+    p.rangedTimer = C.rangedFrames;
+    p.rangedCooldown = C.rangedCooldown;
+  }
+  if (p.attackTimer <= 0) return;
+  p.attackTimer++;
+  if (p.attackTimer >= 3 && p.attackTimer <= 8 && !p.attackHit) {
+    const stats = cardStats(s.loadout);
+    for (const e of s.enemies) if (e.state !== "dead" && attackHitsBox(p, enemyBox(e), stats.reachPx, stats.halfWidthPx) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, e.x + e.w * SUB / 2, e.y + e.h * SUB / 2)) killEnemy(s, e);
+    p.attackHit = true;
+  }
+  if (p.attackTimer >= 3 && p.attackTimer <= 8) {
+    for (const shot of s.shots) {
+      const stats = cardStats(s.loadout);
+      if (shot.life > 0 && attackHitsBox(p, { x: Math.floor(shot.x / SUB) - 3, y: Math.floor(shot.y / SUB) - 3, w: 6, h: 6 }, stats.reachPx, stats.halfWidthPx) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
+    }
+  }
+  if (p.attackTimer >= C.attackFrames) p.attackTimer = 0;
+}
+
+function lockPlayerAim(p: Player, input: number) {
     const mouseAimX = Number((input & IN_AIM_RIGHT) !== 0) - Number((input & IN_AIM_LEFT) !== 0);
     const mouseAimY = Number((input & IN_AIM_DOWN) !== 0) - Number((input & IN_AIM_UP) !== 0);
     const aimX = mouseAimX || mouseAimY
@@ -501,23 +627,54 @@ function updatePlayerAttack(level: Level, s: SimState, input: number, pressed: n
       : Number((input & IN_DOWN) !== 0) - Number((input & IN_UP) !== 0);
     p.attackDirX = aimX === 0 && aimY === 0 ? p.facing : aimX;
     p.attackDirY = aimY;
-    p.attackTimer = 1;
-    p.attackCooldown = C.attackCooldown;
-    p.attackHit = false;
-    s.events |= EV_ATTACK;
-  }
-  if (p.attackTimer <= 0) return;
-  p.attackTimer++;
-  if (p.attackTimer >= 3 && p.attackTimer <= 8 && !p.attackHit) {
-    for (const e of s.enemies) if (e.state !== "dead" && attackHitsBox(p, enemyBox(e))) killEnemy(s, e);
-    p.attackHit = true;
-  }
-  if (p.attackTimer >= 3 && p.attackTimer <= 8) {
-    for (const shot of s.shots) {
-      if (shot.life > 0 && attackHitsBox(p, { x: Math.floor(shot.x / SUB) - 3, y: Math.floor(shot.y / SUB) - 3, w: 6, h: 6 }) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
+}
+
+function firePlayerShot(s: SimState, charged: boolean) {
+  const p = s.player;
+  const speed = charged ? C.chargedSpeed : C.shotSpeed;
+  const diagonal = p.attackDirX !== 0 && p.attackDirY !== 0;
+  const component = diagonal ? Math.trunc(speed * 181 / 256) : speed;
+  s.playerShots.push({ x: p.x + 5 * SUB, y: p.y + 9 * SUB,
+    vx: p.attackDirX * component, vy: p.attackDirY * component,
+    life: charged ? C.chargedLife : C.shotLife, charged, hitEnemies: [] });
+  s.events |= EV_PLAYER_SHOT;
+}
+
+function updatePlayerShots(level: Level, s: SimState) {
+  for (const shot of s.playerShots) {
+    shot.life--;
+    const x = shot.x, y = shot.y;
+    const count = Math.max(1, Math.ceil(Math.max(Math.abs(shot.vx), Math.abs(shot.vy)) / SUB));
+    for (let i = 1; i <= count && shot.life > 0; i++) {
+      shot.x = x + Math.trunc(shot.vx * i / count);
+      shot.y = y + Math.trunc(shot.vy * i / count);
+      const r = shot.charged ? 9 : 3;
+      const box = { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 };
+      if (solidIn(level, box)) { breakShot(s, shot); break; }
+      for (const [index, enemy] of s.enemies.entries()) {
+        if (enemy.state === "dead" || shot.hitEnemies.includes(index) || !overlaps(box, enemyBox(enemy))) continue;
+        shot.hitEnemies.push(index);
+        enemy.hp = Math.max(0, (enemy.hp ?? (enemy.kind === "brute" ? 2 : 1)) - (shot.charged ? 99 : 1));
+        if (enemy.hp === 0) killEnemy(s, enemy);
+        else { enemy.hurt = 12; enemy.state = enemy.kind === "brute" ? "recover" : "throw"; enemy.timer = 0; enemy.cooldown = 30; s.combatX = box.x; s.combatY = box.y; s.events |= EV_SHOT_BREAK; }
+        if (!shot.charged) { shot.life = 0; break; }
+      }
+      for (const enemyShot of s.shots) {
+        if (enemyShot.life > 0 && overlaps(box, { x: Math.floor(enemyShot.x / SUB) - 3, y: Math.floor(enemyShot.y / SUB) - 3, w: 6, h: 6 })) breakShot(s, enemyShot);
+      }
+      const boss = s.boss;
+      if (shot.life > 0 && boss && boss.phase !== "dormant" && boss.phase !== "defeated") {
+        for (const enemyShot of boss.projectiles) {
+          if (enemyShot.life > 0 && overlaps(box, { x: Math.floor(enemyShot.x / SUB) - 6, y: Math.floor(enemyShot.y / SUB) - 6, w: 12, h: 12 })) breakShot(s, enemyShot);
+        }
+        if (overlaps(box, bossBody(boss))) {
+          s.events |= damageBoss(boss, shot.charged ? 4 : 1, shot.charged);
+          breakShot(s, shot);
+        }
+      }
     }
   }
-  if (p.attackTimer >= C.attackFrames) p.attackTimer = 0;
+  s.playerShots = s.playerShots.filter(shot => shot.life > 0);
 }
 
 function updateEnemies(level: Level, s: SimState) {
@@ -532,6 +689,7 @@ function updateEnemies(level: Level, s: SimState) {
     const dx = pb.x + Math.floor(pb.w / 2) - (eb.x + Math.floor(eb.w / 2));
     const dy = pb.y + Math.floor(pb.h / 2) - (eb.y + Math.floor(eb.h / 2));
     if (e.cooldown > 0) e.cooldown--;
+    if ((e.hurt ?? 0) > 0) e.hurt = (e.hurt ?? 0) - 1;
     e.timer++;
 
     if (e.kind === "brute") {
@@ -557,7 +715,7 @@ function updateEnemies(level: Level, s: SimState) {
       } else if (e.state === "punch") {
         const punch = enemyPunchBox(e);
         if (punch && overlaps(punch, pb) && enemyLineClear(level, e.x + 12 * SUB, e.y + 12 * SUB, (pb.x + pb.w / 2) * SUB, (punch.y + punch.h / 2) * SUB)) {
-          die(s);
+          hurtPlayer(s);
           s.events |= EV_ENEMY_HIT;
         }
         if (e.timer >= ENEMY_COMBAT.guardPunch) {
@@ -571,7 +729,7 @@ function updateEnemies(level: Level, s: SimState) {
       }
       if (overlaps(eb, pb) && e.state === "patrol") {
         const alive = s.deadTimer === 0;
-        die(s);
+        hurtPlayer(s);
         if (alive) s.events |= EV_ENEMY_HIT;
       }
       continue;
@@ -632,9 +790,9 @@ function updateEnemies(level: Level, s: SimState) {
       const r = ENEMY_COMBAT.shotRadius;
       const box = { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 };
       if (solidIn(level, box)) breakShot(s, shot);
-      else if (p.attackTimer >= 3 && p.attackTimer <= 8 && attackHitsBox(p, box) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
+      else if (p.attackTimer >= 3 && p.attackTimer <= 8 && attackHitsBox(p, box, cardStats(s.loadout).reachPx, cardStats(s.loadout).halfWidthPx) && enemyLineClear(level, p.x + 5 * SUB, p.y + 9 * SUB, shot.x, shot.y)) breakShot(s, shot);
       else if (overlaps(box, pb)) {
-        die(s);
+        hurtPlayer(s);
         s.events |= EV_ENEMY_HIT;
         shot.life = 0;
       }
@@ -679,14 +837,101 @@ function rideZipline(level: Level, s: SimState, pressed: number, input: number):
   return true;
 }
 
+function hasExitChest(level: Level): boolean {
+  return level.id === "khashmrita" || ["w1", "w2", "w3", "w4"].includes(level.id);
+}
+
+function openChest(level: Level, s: SimState, chestId: number) {
+  if (s.pendingChest >= 0 || (s.claimedChestMask & (1 << chestId)) !== 0) return;
+  const levelIndex = Math.max(0, CAMPAIGN_LEVELS.findIndex(entry => entry.id === level.id));
+  const count = level.id === "khashmrita" ? 5 : 3;
+  const offer = rollOffer(CARD_SEASON_SEED, levelIndex, chestId, count, s.loadout, level.id === "khashmrita");
+  s.claimedChestMask |= 1 << chestId;
+  s.chestX = Math.floor(s.player.x / SUB) + 5;
+  s.chestY = Math.floor(s.player.y / SUB) + PH;
+  s.events |= EV_CHEST_OPEN;
+  if (offer.length === 0) return;
+  s.pendingChest = chestId;
+  s.pendingOffer = offer;
+  s.pendingPicks = [];
+}
+
+export function chooseChest(s: SimState, offerIndex: number) {
+  if (s.pendingChest < 0) throw new Error("لا يوجد صندوق مفتوح");
+  const card = s.pendingOffer[offerIndex];
+  if (card === undefined || s.pendingPicks.includes(offerIndex)) throw new Error("اختيار البطاقة غير معروض");
+  const beforeCapacity = cardStats(s.loadout).shieldCapacity;
+  const hadFallSave = cardStats(s.loadout).fallSave;
+  s.loadout = addCard(s.loadout, card);
+  const afterCapacity = cardStats(s.loadout).shieldCapacity;
+  s.shields = Math.min(afterCapacity, s.shields + Math.max(0, afterCapacity - beforeCapacity));
+  if (!hadFallSave && cardStats(s.loadout).fallSave) s.fallSaveReady = true;
+  s.pendingPicks.push(offerIndex);
+  s.events |= EV_CARD_PICK;
+  const levelId = s.pendingOffer.length === 5 ? "khashmrita" : "";
+  const wanted = Math.min(chestPickCount(levelId, s.pendingChest), s.pendingOffer.length);
+  if (s.pendingPicks.length >= wanted) {
+    s.pendingChest = -1;
+    s.pendingOffer = [];
+    s.pendingPicks = [];
+  }
+  s.prevInput = 0;
+}
+
+function tryFallSave(s: SimState): boolean {
+  if (!s.fallSaveReady || !cardStats(s.loadout).fallSave) return false;
+  s.fallSaveReady = false;
+  s.player.x = s.lastSafeX;
+  s.player.y = s.lastSafeY;
+  s.player.vx = 0;
+  s.player.vy = 0;
+  s.player.charge = 0;
+  s.quakeArmed = false;
+  s.invuln = 72;
+  s.events |= EV_FALL_SAVE;
+  return true;
+}
+
+function applyElectricDash(s: SimState) {
+  if (s.player.dashTimer <= 0 || !cardStats(s.loadout).electricDash) return;
+  const box = playerBox(s.player);
+  for (const enemy of s.enemies) if (enemy.state !== "dead" && overlaps(box, enemyBox(enemy))) killEnemy(s, enemy);
+  for (const shot of s.shots) {
+    const r = ENEMY_COMBAT.shotRadius;
+    if (shot.life > 0 && overlaps(box, { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 })) breakShot(s, shot);
+  }
+  if (s.boss) for (const shot of s.boss.projectiles) {
+    const r = shot.kind === "wave" ? 6 : 4;
+    if (shot.life > 0 && overlaps(box, { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 })) breakShot(s, shot);
+  }
+}
+
+function earthquake(level: Level, s: SimState) {
+  if (!s.quakeArmed || !cardStats(s.loadout).earthquake) return;
+  s.quakeArmed = false;
+  const p = playerBox(s.player);
+  const centerX = p.x + 5;
+  const centerY = p.y + PH;
+  s.combatX = centerX;
+  s.combatY = centerY;
+  for (const enemy of s.enemies) {
+    const box = enemyBox(enemy);
+    if (enemy.state !== "dead" && Math.abs(box.x + box.w / 2 - centerX) <= 64 && Math.abs(box.y + box.h - centerY) <= 48 && enemyLineClear(level, s.player.x + 5 * SUB, s.player.y + 9 * SUB, enemy.x + enemy.w * SUB / 2, enemy.y + enemy.h * SUB / 2)) killEnemy(s, enemy);
+  }
+  for (const shot of s.shots) if (shot.life > 0 && Math.abs(Math.floor(shot.x / SUB) - centerX) <= 64) breakShot(s, shot);
+  s.events |= EV_EARTHQUAKE;
+}
+
 /** Advance one fixed step. Mutates and returns state. */
 export function step(level: Level, s: SimState, input: number): SimState {
   s.events = 0;
+  if (s.pendingChest >= 0) return s;
   const pressed = input & ~s.prevInput;
   const released = s.prevInput & ~input;
   s.prevInput = input;
   if (s.finished) return s;
   s.frame += 1;
+  if (s.invuln > 0) s.invuln--;
 
   if (s.deadTimer > 0) {
     s.deadTimer -= 1;
@@ -700,7 +945,14 @@ export function step(level: Level, s: SimState, input: number): SimState {
       s.enemies = spawnEnemies(collisionLevel(level, s.switchMask, s.combatMask));
       for (const enemy of s.enemies) if (enemy.arenaId !== undefined && (s.combatMask & (1 << enemy.arenaId))) enemy.state = "dead";
       s.shots = [];
+      s.playerShots = [];
       s.boost = 0;
+      s.shields = cardStats(s.loadout).shieldCapacity;
+      s.invuln = 0;
+      s.quakeArmed = false;
+      s.bossHits = 0;
+      s.lastSafeX = s.player.x;
+      s.lastSafeY = s.player.y;
       if (level.boss && s.boss?.phase !== "defeated") s.boss = createBoss(level.boss);
     }
     return s;
@@ -719,6 +971,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
   const dir = (input & IN_RIGHT ? 1 : 0) - (input & IN_LEFT ? 1 : 0);
   if (dir !== 0) p.facing = dir;
   updatePlayerAttack(level, s, input, pressed);
+  if (cardStats(s.loadout).earthquake && (pressed & IN_ATTACK) && p.attackDirY > 0 && !p.onGround) s.quakeArmed = true;
 
   const detached = s.zipline >= 0 && (pressed & IN_JUMP) !== 0;
   const riding = rideZipline(level, s, pressed, input);
@@ -744,7 +997,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
   if (pressed & IN_DASH && p.dashAvailable && p.dashTimer === 0) {
     const dx = dir !== 0 ? dir : p.facing;
     const dy = input & IN_UP ? -1 : input & IN_DOWN && !p.onGround ? 1 : 0;
-    p.dashTimer = C.dashFrames;
+    p.dashTimer = cardStats(s.loadout).dashFrames;
     p.dashAvailable = false;
     p.slideTimer = 0;
     p.vx = dy !== 0 ? dx * C.dashDiag : dx * C.dashSpeed;
@@ -756,12 +1009,14 @@ export function step(level: Level, s: SimState, input: number): SimState {
   if (p.dashTimer > 0) {
     p.dashTimer -= 1;
     if (p.dashTimer === 0) {
-      const cap = C.runMax + (C.runMax >> 1);
+      const runCap = Math.trunc(C.runMax * (100 + cardStats(s.loadout).runPct) / 100);
+      const cap = runCap + (runCap >> 1);
       if (Math.abs(p.vx) > cap) p.vx = Math.sign(p.vx) * cap;
       if (p.vy < 0) p.vy = Math.trunc(p.vy / 2);
     }
   } else {
-    const boost = 100 + s.boost * 4;
+    const stats = cardStats(s.loadout);
+    const boost = 100 + Math.min(35, stats.runPct + s.boost * stats.killBoostPct);
     const maxSpeed = Math.trunc((p.crouched && p.slideTimer === 0 ? C.crouchMax : C.runMax) * boost / 100);
     if (p.slideTimer > 0) {
       p.slideTimer -= 1;
@@ -810,7 +1065,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
     }
 
     if (released & IN_JUMP && p.canCut && p.vy < 0) {
-      p.vy = Math.trunc(p.vy / 2);
+      p.vy = Math.trunc(p.vy * 3 / 4);
       p.canCut = false;
     }
 
@@ -826,16 +1081,25 @@ export function step(level: Level, s: SimState, input: number): SimState {
   if (s.deadTimer > 0) return s;
   const hitY = moveAxis(level, s, "y");
   if (s.deadTimer > 0) return s;
-  if (hitY && !wasGround && solidIn(level, offset(playerBox(p), 0, 1))) s.events |= EV_LAND;
+  if (hitY && !wasGround && solidIn(level, offset(playerBox(p), 0, 1))) {
+    s.events |= EV_LAND;
+    earthquake(level, s);
+  }
+  if (hitY) s.quakeArmed = false;
+  applyElectricDash(s);
   }
   if (s.deadTimer > 0) return s;
 
   const b = playerBox(p);
   if (b.y > level.height * TILE) {
-    die(s);
+    if (!tryFallSave(s)) die(s);
     return s;
   }
-  if (overlapsTile(level, b, "^", true) >= 0 || stageHits(level, b, s.frame)) {
+  if (overlapsTile(level, b, "^", true) >= 0) {
+    if (!tryFallSave(s)) die(s);
+    return s;
+  }
+  if (stageHits(level, b, s.frame)) {
     die(s);
     return s;
   }
@@ -854,11 +1118,32 @@ export function step(level: Level, s: SimState, input: number): SimState {
     s.checkY = Math.floor(cp / level.width);
     s.checkpointSwitchMask = s.switchMask;
     s.checkpointCombatMask = s.combatMask;
+    s.shields = cardStats(s.loadout).shieldCapacity;
+    s.fallSaveReady = cardStats(s.loadout).fallSave;
+    s.lastSafeX = p.x;
+    s.lastSafeY = p.y;
     s.events |= EV_CHECKPOINT;
   }
   const required = (level.mechanics?.switches ?? []).reduce((mask, button) => mask | (1 << button.id), 0);
   if (level.boss && s.boss) {
-    const result = updateBoss(level.boss, s.boss, p, box => attackHitsBox(p, box));
+    updatePlayerShots(level, s);
+    const stats = cardStats(s.loadout);
+    const result = updateBoss(level.boss, s.boss, p, box => attackHitsBox(p, box, stats.reachPx, stats.halfWidthPx), boss => {
+      if (s.invuln > 0) return true;
+      s.bossHits++;
+      if (stats.bossBarrier && s.bossHits % 2 === 0) {
+        s.invuln = 72;
+        s.events |= EV_SHIELD_ABSORB;
+        return true;
+      }
+      if (s.shields > 0) {
+        s.shields--;
+        s.invuln = 72;
+        s.events |= EV_SHIELD_ABSORB;
+        return true;
+      }
+      return false;
+    });
     s.events |= result.events;
     if (result.lethal) { die(s); return s; }
   }
@@ -866,22 +1151,31 @@ export function step(level: Level, s: SimState, input: number): SimState {
     s.finished = true;
     s.finishFrame = s.frame;
     s.events |= EV_FINISH;
+    if (hasExitChest(level)) openChest(level, s, 1);
     return s;
   }
+  if (!level.boss) updatePlayerShots(level, s);
   updateEnemies(level, s);
+  const priorCombatMask = s.combatMask;
   for (const gate of level.mechanics?.gates ?? []) {
     if (gate.arenaId === undefined) continue;
     const members = s.enemies.filter(enemy => enemy.arenaId === gate.arenaId);
     if (members.length > 0 && members.every(enemy => enemy.state === "dead")) s.combatMask |= 1 << gate.arenaId;
+  }
+  if (s.combatMask !== priorCombatMask && (level.id === "w2" || level.id === "w4")) openChest(level, s, 0);
+  if (s.pendingChest < 0 && p.onGround && !stageHits(level, playerBox(p), s.frame) && overlapsTile(level, playerBox(p), "^", true) < 0) {
+    s.lastSafeX = p.x;
+    s.lastSafeY = p.y;
   }
   return s;
 }
 
 export function hashState(s: SimState): string {
   const p = s.player;
-  const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}:${e.aimX}:${e.aimY}`).join(";");
+  const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}:${e.aimX}:${e.aimY}:${e.hp ?? (e.kind === "brute" ? 2 : 1)}:${e.hurt ?? 0}`).join(";");
   const shots = s.shots.map((shot) => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}`).join(";");
-  const hash = [s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown].join(",");
+  const playerShots = s.playerShots.map(shot => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}:${Number(shot.charged)}:${shot.hitEnemies.join(".")}`).join(";");
+  const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.loadout.join("."), s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
   return s.boss ? `${hash},${hashBoss(s.boss)}` : hash;
 }
 

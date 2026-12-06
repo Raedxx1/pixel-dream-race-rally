@@ -5,8 +5,10 @@ export const IN_UP = 4;
 export const IN_DOWN = 8;
 export const IN_JUMP = 16;
 export const IN_DASH = 32;
-export const IN_BOMB = 64;
-/** Blast attack (kills enemies and pops projectiles). */
+/** Dedicated ranged shot; the retired bomb bit is reused in this replay version. */
+export const IN_RANGED = 64;
+export const IN_BOMB = IN_RANGED;
+/** Tap for melee, hold and release for a charged close-range wave. */
 export const IN_ATTACK = 128;
 // Quantized mouse aim; kept in the recorded input stream for deterministic replays.
 export const IN_AIM_LEFT = 256;

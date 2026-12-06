@@ -80,6 +80,14 @@ export class RunVideoRecorder {
     this.recorder.start(1000);
   }
 
+  pause(): void {
+    if (this.active && this.recorder?.state === "recording") this.recorder.pause();
+  }
+
+  resume(): void {
+    if (this.active && this.recorder?.state === "paused") this.recorder.resume();
+  }
+
   async stop(): Promise<{ blob: Blob; extension: "webm" | "mp4" }> {
     const recorder = this.recorder;
     if (!recorder || !this.active) throw new Error("لا يوجد تسجيل شغال");

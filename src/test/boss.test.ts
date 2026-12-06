@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { BOSS_RULES, createBoss, updateBoss, bossNose, hashBoss } from "../game/boss";
-import { KHASHMRITA_TRIAL, WORLDS } from "../game/level";
-import { createSim, step, hashState, SUB } from "../game/sim";
+import { KHASHMRITA_TRIAL, WORLDS, CAMPAIGN_LEVELS } from "../game/level";
+import { chooseChest, createSim, step, hashState, SUB } from "../game/sim";
 import { InputRecorder, decodeRLE } from "../game/recorder";
 import { createCinematic, advanceCinematic, cinematicLine, recordGameplayStep } from "../game/bossCinematic";
 import { GAME_VERSION, assertCurrentGameVersion, verifySegment } from "../game/run";
-import world2 from "./fixtures/world-2-replay.json";
+import bossReplay from "./fixtures/boss-replay.json";
+import world1Replay from "./fixtures/world-1-replay.json";
+import world2Replay from "./fixtures/world-2-replay.json";
 
 const arena = KHASHMRITA_TRIAL.boss;
 if (!arena) throw new Error("Missing boss arena");
 describe("Khashmrita boss encounter", () => {
   it("places only the first of the planned three bosses after world two for now", () => {
-    expect(WORLDS.map(w => !!w.boss)).toEqual([false, true, false, false, false]);
+    expect(WORLDS.map(w => !!w.boss)).toEqual([false, false, false, false, false]);
+    expect(CAMPAIGN_LEVELS.map(w => w.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "w5"]);
   });
   it("never advances the timer or input recording during either cinematic", () => {
     for (const kind of ["intro", "defeat"] as const) {
@@ -83,15 +86,18 @@ describe("Khashmrita boss encounter", () => {
     b.hp--; expect(hashBoss(b)).not.toBe(initial);
     const changed = hashBoss(b); b.projectiles.push({ x: 0, y: 0, vx: 1, vy: 0, life: 100, kind: "wave" }); expect(hashBoss(b)).not.toBe(changed);
   });
-  it("completes the official world including the boss and verifies its replay", () => {
-    const world = WORLDS[1]; if (!world) throw new Error("Missing world");
+  it("completes the separate official boss entry and verifies its replay", () => {
+    const world = CAMPAIGN_LEVELS[2]; if (!world) throw new Error("Missing boss entry");
     const s = createSim(world); const phases = new Set<string>();
-    for (const input of decodeRLE(world2.inputRle)) { step(world, s, input); if (s.boss) phases.add(s.boss.phase); }
+    for (const input of decodeRLE(bossReplay.inputRle)) { step(world, s, input); if (s.boss) phases.add(s.boss.phase); }
     expect(s.boss?.hp).toBe(0); expect(s.boss?.phase).toBe("defeated"); expect(s.deaths).toBe(0);
     expect(phases.has("sneeze")).toBe(true); expect(phases.has("leap")).toBe(true);
-    expect(verifySegment(world, world2, 1).finishFrame).toBe(s.frame);
+    for (const pick of bossReplay.exitPick) if (s.pendingChest >= 0) chooseChest(s, pick);
+    const first = verifySegment(CAMPAIGN_LEVELS[0]!, world1Replay, 0);
+    const second = verifySegment(CAMPAIGN_LEVELS[1]!, world2Replay, 1, first.loadout);
+    expect(verifySegment(world, bossReplay, 2, second.loadout).finishFrame).toBe(s.frame);
   });
   it("rejects recordings from the previous boss-free rules", () => {
-    expect(GAME_VERSION).toBe("7"); expect(() => assertCurrentGameVersion("6")).toThrow("تغيّرت قواعد اللعبة");
+    expect(GAME_VERSION).toBe("11"); expect(() => assertCurrentGameVersion("10")).toThrow("تغيّرت قواعد اللعبة");
   });
 });

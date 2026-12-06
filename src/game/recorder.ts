@@ -1,6 +1,7 @@
+import { emptyLoadout } from "./cards";
 import { IN_MASK } from "./input";
 import type { Level } from "./level";
-import { createSim, hashState, step, type SimState } from "./sim";
+import { chooseChest, createSim, hashState, step, type SimState } from "./sim";
 
 /** Records one input mask per fixed step; run-length encoded for upload later. */
 export class InputRecorder {
@@ -36,12 +37,43 @@ export function decodeRLE(rle: number[]): number[] {
   return out;
 }
 
-export function replay(level: Level, frames: number[]): SimState {
-  const s = createSim(level);
-  for (const f of frames) step(level, s, f);
+export function replay(
+  level: Level,
+  frames: number[],
+  loadout: readonly number[] = emptyLoadout(),
+  picks: number[][] = [],
+  exitPick: number[] = [],
+): SimState {
+  const s = createSim(level, loadout);
+  let cursor = 0;
+  for (const f of frames) {
+    if (s.pendingChest >= 0) {
+      const choices = picks[cursor++];
+      if (!choices) throw new Error("اختيار الصندوق ناقص");
+      for (const index of choices) chooseChest(s, index);
+    }
+    step(level, s, f);
+  }
+  if (s.pendingChest >= 0 && !s.finished) {
+    const choices = picks[cursor++];
+    if (!choices) throw new Error("اختيار الصندوق ناقص");
+    for (const index of choices) chooseChest(s, index);
+  }
+  if (s.pendingChest >= 0) for (const index of exitPick) chooseChest(s, index);
   return s;
 }
 
-export function verifyReplay(level: Level, frames: number[], expectedHash: string): boolean {
-  return hashState(replay(level, decodeRLE(encodeRLE(frames)))) === expectedHash;
+export function verifyReplay(
+  level: Level,
+  frames: number[],
+  expectedHash: string,
+  loadout: readonly number[] = emptyLoadout(),
+  picks: number[][] = [],
+  exitPick: number[] = [],
+): boolean {
+  try {
+    return hashState(replay(level, decodeRLE(encodeRLE(frames)), loadout, picks, exitPick)) === expectedHash;
+  } catch {
+    return false;
+  }
 }

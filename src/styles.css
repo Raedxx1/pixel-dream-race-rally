@@ -106,6 +106,11 @@
   --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
   --sidebar-border: oklch(0.929 0.013 255.508);
   --sidebar-ring: oklch(0.704 0.04 256.788);
+  --rarity-common: oklch(0.72 0.09 55);
+  --rarity-rare: oklch(0.76 0.14 155);
+  --rarity-epic: oklch(0.65 0.24 300);
+  --rarity-legendary: oklch(0.86 0.17 85);
+  --chest-ink: oklch(0.17 0.05 295);
 }
 
 .dark {
@@ -182,92 +187,141 @@
   animation: game-aim-spin 2.4s linear infinite;
 }
 
+/* Browser-only thumb controls use theme roles; no replay or movement rules live here. */
+:root {
+  --touch-surface: color-mix(in oklch, var(--background) 85%, transparent);
+  --touch-outline: color-mix(in oklch, var(--foreground) 50%, transparent);
+  --touch-shadow: 0 3px 12px color-mix(in oklch, var(--background) 65%, transparent);
+  --touch-jump: var(--accent);
+  --touch-attack: var(--primary);
+  --touch-dash: var(--foreground);
+}
+.game-root[data-playing="true"] { touch-action: none; overscroll-behavior: none; }
+.game-root canvas { image-rendering: pixelated; }
 .touch-controls {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 50;
   pointer-events: none;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+  --touch-button: calc(60px * var(--touch-scale));
+  --touch-stick: calc(112px * var(--touch-scale));
 }
-
-.touch-joystick {
-  width: clamp(6.5rem, 25vw, 8.25rem);
-  aspect-ratio: 1;
-  overflow: hidden;
-  border: 1px solid oklch(0.92 0.025 285 / 48%);
-  border-radius: 9999px;
-  background: radial-gradient(circle, oklch(0.54 0.13 285 / 15%) 0%, oklch(0.2 0.035 285 / 27%) 72%);
-  box-shadow: inset 0 0 20px oklch(0.9 0.06 285 / 9%), 0 5px 20px oklch(0.08 0.025 285 / 22%);
-  backdrop-filter: blur(3px);
-}
-
-.touch-joystick__axis {
+.touch-movement-zone {
   position: absolute;
-  display: block;
-  border-radius: 9999px;
-  background: oklch(0.92 0.025 285 / 26%);
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: 164px;
+  height: 148px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.touch-joystick {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--touch-stick);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--touch-outline);
+  border-radius: 50%;
+  background: var(--touch-surface);
+  box-shadow: var(--touch-shadow);
+  opacity: var(--touch-opacity);
   pointer-events: none;
 }
-
-.touch-joystick__axis--horizontal {
-  width: 58%;
-  height: 1px;
-}
-
-.touch-joystick__axis--vertical {
-  width: 1px;
-  height: 58%;
-}
-
+.touch-joystick[data-active="true"] { border-color: var(--accent); opacity: 1; }
+.touch-joystick__axis { position: absolute; display: block; background: var(--touch-outline); pointer-events: none; }
+.touch-joystick__axis--horizontal { width: 64%; height: 1px; left: 18%; top: 50%; }
+.touch-joystick__axis--vertical { width: 1px; height: 64%; left: 50%; top: 18%; }
 .touch-joystick__knob {
   position: absolute;
   left: 50%;
   top: 50%;
   width: 40%;
   aspect-ratio: 1;
-  border: 1px solid oklch(0.95 0.035 285 / 74%);
-  border-radius: 9999px;
-  background: radial-gradient(circle at 35% 30%, oklch(0.72 0.14 285 / 43%), oklch(0.42 0.11 285 / 35%));
-  box-shadow: 0 2px 12px oklch(0.1 0.03 285 / 34%), inset 0 1px 5px oklch(0.98 0.02 285 / 25%);
+  border: 2px solid var(--touch-outline);
+  border-radius: 50%;
+  background: var(--secondary);
+  box-shadow: var(--touch-shadow);
   transform: translate(-50%, -50%);
-  transition: left 35ms linear, top 35ms linear;
   pointer-events: none;
 }
-
-.touch-control-actions > button {
-  pointer-events: auto !important;
+.touch-control-actions {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: calc(var(--touch-button) * 2 + 16px);
+  height: calc(var(--touch-button) * 2 + 12px);
 }
-
 .touch-control-button {
-  border: 1px solid oklch(0.94 0.025 285 / 48%) !important;
-  border-radius: 9999px !important;
-  background: oklch(0.13 0.025 285 / 25%) !important;
-  color: oklch(0.98 0.015 285) !important;
-  box-shadow: 0 3px 12px oklch(0.08 0.02 285 / 28%), inset 0 1px 5px oklch(0.95 0.025 285 / 13%);
-  backdrop-filter: blur(3px);
+  position: absolute;
+  width: var(--touch-button) !important;
+  height: var(--touch-button) !important;
+  min-width: 48px;
+  padding: 0 !important;
+  gap: 0 !important;
+  flex-direction: column;
+  border: 2px solid var(--touch-action-color) !important;
+  border-radius: 50% !important;
+  background: var(--touch-surface) !important;
+  color: var(--touch-action-color) !important;
+  box-shadow: var(--touch-shadow);
+  opacity: var(--touch-opacity);
+  pointer-events: auto;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 90ms ease, background-color 90ms ease, border-color 90ms ease;
+  transition: transform 80ms ease, opacity 80ms ease;
 }
-
-.touch-control-button:active {
-  transform: scale(0.92);
-  border-color: oklch(0.94 0.06 285 / 78%) !important;
-  background: oklch(0.62 0.15 285 / 38%) !important;
+.touch-control-button svg { width: 24px !important; height: 24px !important; }
+.touch-control-button span { font-size: 10px; line-height: 1.5; font-weight: 800; }
+.touch-control-button[data-active="true"] {
+  transform: scale(.94);
+  opacity: 1;
+  background: color-mix(in oklch, var(--touch-action-color) 25%, var(--background)) !important;
 }
-
-.touch-control-button--jump {
-  border-color: oklch(0.87 0.14 165 / 55%) !important;
-  background: oklch(0.34 0.08 165 / 30%) !important;
-  font-size: 1.75rem !important;
+.touch-control-button--attack { --touch-action-color: var(--touch-attack); top: 0; left: 0; }
+.touch-control-button--ranged { --touch-action-color: var(--stage-ready); top: 0; right: 0; }
+.touch-control-button--dash { --touch-action-color: var(--touch-dash); bottom: 0; left: 0; }
+.touch-control-button--jump { --touch-action-color: var(--touch-jump); right: 0; bottom: 0; }
+.touch-controls[data-left-handed="true"] .touch-movement-zone { left: auto; right: max(12px, env(safe-area-inset-right)); }
+.touch-controls[data-left-handed="true"] .touch-control-actions { right: auto; left: max(12px, env(safe-area-inset-left)); }
+.mobile-game-toolbar { top: max(44px, env(safe-area-inset-top)); }
+.game-panel, .game-pause { overscroll-behavior: contain; }
+.game-panel > *, .game-pause > * { flex-shrink: 0; }
+.game-panel, .game-pause { justify-content: safe center; }
+@media (pointer: coarse) {
+  .touch-controls { display: block; }
+  .game-panel { padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .game-level-label { bottom: 6px; }
 }
-
-.touch-control-button--attack {
-  border-color: oklch(0.85 0.16 35 / 54%) !important;
-  background: oklch(0.34 0.1 35 / 29%) !important;
+@media (pointer: coarse) and (orientation: portrait) {
+  .game-root { --touch-deck: calc(178px + env(safe-area-inset-bottom)); }
+  .game-root[data-playing="true"] .game-area { bottom: var(--touch-deck); }
+  .game-root[data-playing="true"]::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    width: 100%;
+    height: var(--touch-deck);
+    background: var(--background);
+    border-top: 1px solid var(--border);
+    pointer-events: none;
+  }
+  .touch-movement-zone { width: calc(50% - 20px); }
+  .touch-control-actions { bottom: max(20px, env(safe-area-inset-bottom)); }
 }
-
-.touch-control-button--dash {
-  border-color: oklch(0.85 0.14 285 / 48%) !important;
+@media (pointer: coarse) and (orientation: landscape) {
+  .touch-movement-zone { width: 180px; }
+  .mobile-game-toolbar { top: 38px; }
+  .mobile-game-toolbar button { width: 44px; height: 44px; }
+  .game-panel { gap: 8px; }
 }
+@media (prefers-reduced-motion: reduce) { .touch-control-button { transition: none; } }
 
 @keyframes game-aim-pulse {
   0%,
@@ -311,6 +365,17 @@
   --boss-cloakShade: oklch(0.14 0.025 270);
   --boss-aura: oklch(0.82 0.15 80);
   --boss-rage: oklch(0.66 0.23 28);
+  --palace-night: oklch(0.14 0.025 230);
+  --palace-sky: oklch(0.24 0.04 220);
+  --palace-distant: oklch(0.31 0.04 205);
+  --palace-wall: oklch(0.25 0.022 190);
+  --palace-mortar: oklch(0.18 0.015 195);
+  --palace-edge: oklch(0.39 0.03 180);
+  --palace-jade: oklch(0.58 0.07 175);
+  --palace-light: oklch(0.86 0.04 165);
+  --palace-fabric: oklch(0.43 0.12 20);
+  --palace-trim: oklch(0.68 0.085 85);
+  --palace-smoke: oklch(0.72 0.02 190);
   --stage-shade: oklch(0.26 0.03 245);
   --stage-steel: oklch(0.43 0.035 235);
   --stage-light: oklch(0.72 0.03 225);
@@ -374,4 +439,93 @@
   --world-sky-glow: oklch(0.82 0.08 220);
   --world-sky-light: oklch(0.97 0.015 215);
   --world-sky-growth: oklch(0.75 0.06 190);
+}
+
+.touch-control-button svg.touch-charge-ring { position: absolute; inset: -5%; width: 110% !important; height: 110% !important; transform: rotate(-90deg); pointer-events: none; color: var(--stage-charge); }
+.touch-charge-ring[data-cooling="true"] { color: var(--stage-ready) !important; opacity: .65; }
+.touch-charge-ring[data-ready="true"] { filter: drop-shadow(0 0 3px var(--stage-charge)); }
+
+/* Character combat accents shared by all three attack painters. */
+:root {
+  --combat-dream: oklch(0.79 0.17 55);
+  --combat-batoot: oklch(0.9 0.16 95);
+  --combat-dreambot: oklch(0.72 0.2 28);
+  --combat-shawarma: oklch(0.78 0.12 215);
+  --combat-mohammed: oklch(0.76 0.2 345);
+  --combat-mizix: oklch(0.74 0.16 15);
+  --combat-kemo: oklch(0.8 0.14 190);
+}
+
+.loadout-chip { --rarity: var(--rarity-common); position: relative; display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--rarity); border-radius: 5px; color: var(--rarity); background: var(--chest-ink); }
+.loadout-chip[data-rarity="rare"] { --rarity: var(--rarity-rare); }
+.loadout-chip[data-rarity="epic"] { --rarity: var(--rarity-epic); }
+.loadout-chip[data-rarity="legendary"] { --rarity: var(--rarity-legendary); }
+.loadout-chip .chest-card__icon { width: 18px; height: 18px; margin: 0; padding: 2px; border: 0; border-radius: 0; background: transparent; filter: none; }
+.loadout-chip b { position: absolute; right: -3px; bottom: -4px; min-width: 12px; border-radius: 4px; color: var(--background); background: var(--foreground); font: 900 9px monospace; text-align: center; }
+
+/* Fast, cosmetic chest opening. It never feeds values back into the simulation. */
+.chest-overlay { position: absolute; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; overflow: hidden; padding: 12px; color: var(--foreground); background: color-mix(in oklch, var(--background) 88%, transparent); backdrop-filter: blur(4px); touch-action: pan-x; }
+.chest-rays { position: absolute; width: 150vmax; aspect-ratio: 1; opacity: .14; background: repeating-conic-gradient(from 0deg, var(--rarity-legendary) 0deg 5deg, transparent 5deg 15deg); animation: chest-rays-spin 12s linear infinite; pointer-events: none; }
+.chest-heading { position: relative; z-index: 2; text-align: center; }
+.chest-heading h2 { margin: 2px 0 0; font-size: clamp(20px, 4vw, 32px); font-weight: 900; color: var(--rarity-legendary); text-shadow: 0 2px 0 var(--chest-ink); }
+.chest-heading p { margin: 0; font-size: 12px; font-weight: 800; }
+.chest-timer { display: inline-block; padding: 2px 9px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); background: var(--background); font-size: 10px; font-weight: 900; }
+.chest-skip { position: absolute; top: 12px; right: 12px; z-index: 5; min-height: 36px; padding: 6px 12px; border: 2px solid var(--border); border-radius: 8px; color: var(--foreground); background: var(--card); font-weight: 800; cursor: pointer; }
+.chest-drop { position: relative; z-index: 2; width: 72px; height: 62px; margin: 20px; animation: chest-drop .42s cubic-bezier(.2,.9,.25,1.25) both, chest-shake .12s .42s 2; }
+.chest-body, .chest-lid { position: absolute; left: 4px; width: 64px; border: 4px solid var(--chest-ink); color: var(--rarity-legendary); background: var(--primary); text-align: center; box-shadow: inset 0 0 0 3px var(--rarity-common); }
+.chest-body { bottom: 0; height: 38px; font-size: 25px; line-height: 28px; }
+.chest-lid { top: 2px; height: 25px; border-radius: 8px 8px 0 0; transform-origin: left bottom; animation: chest-lid-open .25s .5s both; }
+.chest-drop i { position: absolute; left: 34px; top: 26px; width: 4px; height: 4px; background: var(--rarity-legendary); transform: rotate(calc(var(--spark) * 36deg)) translateX(12px); animation: chest-spark .35s calc(.45s + var(--spark) * 12ms) both; }
+.chest-cards { position: relative; z-index: 3; display: flex; gap: 12px; width: 100%; max-width: 1060px; align-items: center; justify-content: center; perspective: 1000px; }
+.chest-card { --rarity: var(--rarity-common); position: relative; flex: 0 0 174px; width: 174px; height: 226px; padding: 0; border: 0; border-radius: 12px; color: var(--foreground); background: transparent; transform-style: preserve-3d; cursor: pointer; opacity: 1; transition: transform .14s, filter .14s; animation: chest-card-arrive .42s calc(var(--card-order) * 65ms) both; }
+.chest-card[data-rarity="rare"] { --rarity: var(--rarity-rare); }
+.chest-card[data-rarity="epic"] { --rarity: var(--rarity-epic); }
+.chest-card[data-rarity="legendary"] { --rarity: var(--rarity-legendary); }
+.chest-card:disabled { opacity: 1; }
+.chest-card.is-facing:hover, .chest-card.is-facing:focus-visible { z-index: 4; outline: none; transform: translateY(-9px) scale(1.035); filter: drop-shadow(0 0 14px var(--rarity)); }
+.chest-card__back, .chest-card__front { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; border: 4px solid var(--rarity); border-radius: 12px; backface-visibility: hidden; overflow: hidden; box-shadow: inset 0 0 0 2px var(--chest-ink), 0 5px 0 var(--chest-ink); }
+.chest-card__back { align-items: center; justify-content: center; color: var(--rarity-legendary); background: var(--chest-ink); font-size: 50px; }
+.chest-card.is-facing .chest-card__back { animation: chest-back-flip .34s calc(var(--card-order) * 65ms) both; }
+.chest-card__front { padding: 9px 8px 7px; gap: 5px; background: linear-gradient(155deg, color-mix(in oklch, var(--rarity) 18%, var(--card)), var(--card) 48%, color-mix(in oklch, var(--rarity) 9%, var(--card))); transform: rotateY(180deg); }
+.chest-card.is-facing .chest-card__front { animation: chest-front-flip .34s calc(var(--card-order) * 65ms) both; }
+.chest-card__front::after { content: ""; position: absolute; inset: -30% auto -30% -50%; width: 25%; background: color-mix(in oklch, var(--foreground) 35%, transparent); transform: rotate(20deg); transition: left .3s; pointer-events: none; }
+.chest-card:hover .chest-card__front::after, .chest-card:focus-visible .chest-card__front::after { left: 130%; }
+.chest-card__number { position: absolute; top: 5px; left: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; color: var(--background); background: var(--chest-ink); font: 900 12px monospace; }
+.chest-card__rarity { width: 100%; min-height: 25px; padding: 3px 22px 3px 3px; border-bottom: 2px solid var(--rarity); color: var(--rarity); font-size: 10px; font-weight: 900; }
+.chest-card__icon { width: 62px; height: 62px; margin: 4px; padding: 8px; color: var(--rarity); background: var(--chest-ink); border: 2px solid var(--rarity); border-radius: 8px; filter: drop-shadow(0 0 6px var(--rarity)); }
+.chest-card__front strong { font-size: 18px; font-weight: 900; }
+.chest-card__value { min-height: 37px; font-size: 11px; line-height: 1.55; font-weight: 800; }
+.chest-card__stack { margin-top: auto; color: var(--muted-foreground); font-size: 9px; font-weight: 800; }
+.chest-card__claimed { position: absolute; inset: 40% 4px auto; padding: 6px; border: 2px solid var(--accent); border-radius: 7px; color: var(--accent); background: var(--background); font-weight: 900; transform: rotate(-8deg); }
+.chest-card.is-selected { animation: chest-card-pick .16s both; }
+.chest-card__shards { position: absolute; inset: 50%; pointer-events: none; }
+.chest-card__shards i { position: absolute; width: 7px; height: 7px; background: var(--rarity); transform: rotate(calc(var(--shard) * 30deg)) translateX(8px); animation: chest-shard .18s both; }
+.chest-help { position: relative; z-index: 2; margin: 0; color: var(--muted-foreground); font-size: 10px; font-weight: 800; }
+@keyframes chest-drop { from { transform: translateY(-240px); } 75% { transform: translateY(8px); } to { transform: translateY(0); } }
+@keyframes chest-shake { 50% { transform: translateX(5px) rotate(3deg); } }
+@keyframes chest-lid-open { to { transform: translate(-35px,-30px) rotate(-35deg); } }
+@keyframes chest-spark { to { transform: rotate(calc(var(--spark) * 36deg)) translateX(70px); opacity: 0; } }
+@keyframes chest-rays-spin { to { transform: rotate(360deg); } }
+@keyframes chest-card-arrive { from { opacity: 0; transform: translateY(-80px) rotate(calc((var(--card-order) - 2) * 8deg)); } to { opacity: 1; } }
+@keyframes chest-back-flip { to { transform: rotateY(-180deg); } }
+@keyframes chest-front-flip { from { transform: rotateY(180deg); } to { transform: rotateY(360deg); } }
+@keyframes chest-card-pick { to { transform: scale(.7); filter: brightness(1.7) drop-shadow(0 0 24px var(--rarity)); } }
+@keyframes chest-shard { to { transform: rotate(calc(var(--shard) * 30deg)) translateX(80px) scale(0); opacity: 0; } }
+@media (max-width: 640px) {
+  .chest-overlay { justify-content: center; gap: 6px; padding: 8px 0; }
+  .chest-heading h2 { font-size: 20px; }
+  .chest-cards { justify-content: flex-start; gap: 10px; overflow-x: auto; padding: 12px calc(50vw - 69px) 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .chest-card { flex-basis: 138px; width: 138px; height: 196px; scroll-snap-align: center; }
+  .chest-card__front { padding: 6px; gap: 2px; }
+  .chest-card__icon { width: 48px; height: 48px; margin: 3px; padding: 6px; }
+  .chest-card__front strong { font-size: 15px; }
+  .chest-card__value { min-height: 35px; font-size: 10px; }
+  .chest-card__rarity { font-size: 9px; }
+  .chest-help { font-size: 9px; }
+  .chest-card__shards i:nth-child(n+7), .chest-drop i:nth-child(n+6) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chest-rays, .chest-drop, .chest-lid, .chest-drop i, .chest-card, .chest-card__back, .chest-card__front, .chest-card__shards i { animation: none !important; transition: none !important; }
+  .chest-card__back { display: none; }
+  .chest-card__front { transform: none; }
 }

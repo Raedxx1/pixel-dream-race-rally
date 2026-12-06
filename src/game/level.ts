@@ -181,13 +181,14 @@ class Builder {
     for (let x = start; x < start + length; x++) this.set(x, this.H - 1, "^");
     for (let i = 0; i < count; i++) {
       const tx = start + 2 + i * 6;
-      const ty = this.gy - (i % 2 === 0 ? 2 : 4);
-      for (let dx = 0; dx < 2; dx++) this.set(tx + dx, ty, "#");
-      if (tier >= 2 && i % 3 === 1) {
+      const rise = tier === 0 ? (i % 2 === 0 ? 1 : 2) : tier === 4 ? (i % 2 === 0 ? 2 : 3) : tier === 1 ? 2 : (i % 2 === 0 ? 2 : 4);
+      const ty = this.gy - rise;
+      for (let dx = 0; dx < (tier <= 1 ? 3 : 2); dx++) this.set(tx + dx, ty, "#");
+      if ((tier === 2 || tier === 3) && i % 3 === 1) {
         this.mechanics.lasers.push({ x: (tx + 3) * TILE + 6, y: 0, w: 4, h: (this.H - 1) * TILE, period: 180 - tier * 6, on: 70 + tier * 7, warning: 18, offset: i * 31 });
       }
     }
-    if (tier >= 3) this.mechanics.saws.push({ x: (start + 8) * TILE, y: (this.gy - 1) * TILE, endX: (start + length - 4) * TILE, endY: (this.gy - 1) * TILE, radius: 7, period: 240 - tier * 12, offset: 55 });
+    if (tier === 3) this.mechanics.saws.push({ x: (start + 8) * TILE, y: (this.gy - 1) * TILE, endX: (start + length - 4) * TILE, endY: (this.gy - 1) * TILE, radius: 7, period: 240 - tier * 12, offset: 55 });
     this.x += length;
     this.ground(5).checkpoint().ground(3);
     return this;
@@ -260,7 +261,7 @@ function testRoom(): Level {
   b.checkpoint().ground(2).sign("اقفز بين الجدارين", -8).ground(1).chimney(6).ground(3).sign("اقفز ثم Shift للاندفاع");
   b.ground(3).dashGap(6).ground(4).down(6).checkpoint().ground(2).sign("اقفز مرتين للتفجير", -6).ground(2).bombWall(4);
   b.ground(2).sign("↓ وأنت تجري للانزلاق", -3).ground(2).tunnel(4).ground(2).down(3).ground(2).sign("النابض يطيّرك!").spring(6);
-  b.ground(3).sign("C أو J للضرب 💥").ground(2).enemy("brute").ground(6).enemy("thrower").ground(6).enemy("flyer").ground(6).goal();
+  b.ground(3).sign("E ضرب وشحن · Q بعيدة").ground(2).enemy("brute").ground(6).enemy("thrower").ground(6).enemy("flyer").ground(6).goal();
   return b.build("test", "غرفة التجربة", "desert");
 }
 
@@ -269,20 +270,20 @@ function challengeWorld(tier: number, name: string, theme: ThemeId): Level {
   b.ground(9);
   if (tier === 1) {
     b.encounter().step(2).ground(4).gap(3).ground(4).down(2).ground(3);
-    b.relay(1).encounter("flyer").parkour(1, 5).encounter().encounter("flyer").ground(3);
+    b.relay(1).encounter("flyer").parkour(0, 5).encounter().encounter("flyer").ground(3);
   } else if (tier === 2) {
     b.encounter("flyer").laserHall(2, 2).ground(3).relay(2);
     b.arena().ground(3).dashGap(6).ground(5).encounter().parkour(1, 5).ground(3);
   } else if (tier === 3) {
     b.encounter().zipline(20).encounter("flyer").relay(1);
-    b.parkour(1, 6).sawHall(2).encounter().encounter("flyer").ground(3);
+    b.parkour(2, 6).sawHall(2).encounter().encounter("flyer").ground(3);
   } else if (tier === 4) {
     b.encounter().tunnel(5).ground(4).sawHall(4).relay(2);
     b.arena().laserHall(2, 1).ground(4).encounter("flyer").parkour(2, 6).ground(4).spikes(2).ground(4).tunnel(5).ground(3);
   } else {
     // A flowing finale: no laser hall or arena that forces the runner to wait.
     b.encounter("flyer").relay(1).zipline(24).encounter();
-    b.parkour(1, 7).zipline(28).encounter("flyer").encounter().ground(3).dashGap(6).ground(5);
+    b.parkour(4, 7).zipline(28).encounter("flyer").encounter().ground(3).dashGap(6).ground(5);
   }
   b.ground(7);
   b.goal();

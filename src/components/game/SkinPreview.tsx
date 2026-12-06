@@ -25,7 +25,7 @@ export function SkinPreview({ skinId, active }: { skinId: SkinId; active: boolea
       // ground line
       ctx.fillStyle = "rgba(255,255,255,0.12)";
       ctx.fillRect(2, LOGICAL - 3, LOGICAL - 4, 1);
-      const actions: PoseState[] = ["run", "jump", "fall", "land", "run", "brake", "crouch", "slide", "wallslide", "walljump", "zipline", "doublejump", "spring", "dash", "attack", "idle"];
+      const actions: PoseState[] = ["run", "jump", "fall", "land", "run", "brake", "crouch", "slide", "wallslide", "walljump", "zipline", "doublejump", "spring", "dash", "attack", "charge", "finisher", "ranged", "idle"];
       const st: PoseState = reduced ? "idle" : active ? actions[Math.floor(t / 48) % actions.length] ?? "run" : "idle";
       const vy = t % 48 < 24 ? -1 : 1;
       const frame = getSkinCanvas(def, { st, ph: phaseFor(st, t, vy) });
