@@ -2,6 +2,7 @@
 // Tiles: '.' empty, '#' solid, '^' spike, 'L' lava, 'S' spring, 'C' checkpoint, 'G' goal.
 import type { Platform, PlatformPhase, StageMechanics } from "./stageMechanics";
 import type { BossArena } from "./boss";
+import type { FinaleArena } from "./dark";
 import type { AerialArena } from "./air";
 export const TILE = 16;
 
@@ -27,6 +28,7 @@ export interface Level {
   playStyle?: string;
   boss?: BossArena;
   aerial?: AerialArena;
+  finale?: FinaleArena;
 }
 
 const MAXW = 1024;
@@ -538,7 +540,33 @@ export const CAMPAIGN_LEVELS: Level[] = [
   SOLATRI_TRIAL,
   ...WORLDS.slice(4),
 ];
-export const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...CAMPAIGN_LEVELS];
+/** Final boss arena: 30x17 tiles, floor row 14 (eight breakable 3-tile segments between two ledges), spikes below. */
+function xdreamDark(startPhase: number): Level {
+  return {
+    id: "xdream_dark",
+    name: startPhase === 0 ? "اكس دريم الأسود — البوس الأخير" : `اكس دريم الأسود — الطور ${startPhase + 1}`,
+    theme: "factory", width: 30, height: 17,
+    tiles: Array.from({ length: 17 }, (_, y) => {
+      if (y === 14 || y === 16) return "#".repeat(30);
+      if (y === 15) return `#${"^".repeat(28)}#`;
+      const row = Array<string>(30).fill("."); row[0] = "#"; row[29] = "#";
+      if (y === 13) row[2] = "C";
+      return row.join("");
+    }),
+    startX: 2, startY: 13, signs: [], enemies: [],
+    finale: { left: 16, right: 464, floor: 224, startPhase },
+  };
+}
+export const XDREAM_DARK_TRIAL: Level = xdreamDark(0);
+/** Practice-only phase selector: the whole fight, then each later phase on its own. */
+export const XDREAM_DARK_P2: Level = { ...xdreamDark(1), id: "xdream_dark_p2" };
+export const XDREAM_DARK_P3: Level = { ...xdreamDark(2), id: "xdream_dark_p3" };
+export const XDREAM_DARK_PRACTICE: Level[] = [XDREAM_DARK_TRIAL, XDREAM_DARK_P2, XDREAM_DARK_P3];
+// The final boss closes the official campaign. Appended after the declaration above so the earlier entries keep
+// their index (chest offers are seeded by it).
+CAMPAIGN_LEVELS.push(XDREAM_DARK_TRIAL);
+/** Practice: every campaign entry (the whole final fight included), then its later phases on their own. */
+export const PRACTICE_LEVELS: Level[] = [TEST_ROOM, ...CAMPAIGN_LEVELS, XDREAM_DARK_P2, XDREAM_DARK_P3];
 
 export function tileAt(level: Level, tx: number, ty: number): string {
   if (tx < 0 || tx >= level.width) return "#";

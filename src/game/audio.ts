@@ -44,7 +44,7 @@ const TRACKS: Record<ThemeId | "menu", Track> = {
 
 const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
-export type BossTrackId = "solatri_intro" | "solatri_p1" | "solatri_p2" | "solatri_p3" | "solatri_outro";
+export type BossTrackId = "solatri_intro" | "solatri_p1" | "solatri_p2" | "solatri_p3" | "solatri_outro" | "dark_intro" | "dark_p1" | "dark_p2" | "dark_p3" | "dark_reveal" | "dark_black_sun" | "dark_good" | "dark_bad";
 export type MusicId = ThemeId | "menu" | BossTrackId;
 
 export interface BossTrack {
@@ -58,7 +58,19 @@ export interface BossTrack {
   arp?: readonly number[]; // semitones on 16th notes
   doubleHats?: boolean;
   octaveLead?: boolean;
+  /** "heartbeat": a soft double kick on beats 1 and 3, no snare or hats (final boss). */
+  drums?: "full" | "heartbeat" | "none";
+  /** Low sustained drone on the bar root. */
+  drone?: boolean;
 }
+
+/** Final boss hook: a descending music-box lullaby in D minor (root D = midi 50). */
+const DARK_HOOK: readonly (readonly [number, number, number])[] = [
+  [0, 19, 4], [4, 15, 4], [8, 17, 4], [12, 14, 4],
+  [16, 15, 4], [20, 12, 4], [24, 14, 6], [30, 7, 2],
+  [32, 19, 4], [36, 15, 4], [40, 17, 4], [44, 20, 4],
+  [48, 19, 4], [52, 17, 4], [56, 15, 4], [60, 14, 2], [62, 12, 2],
+];
 
 const SOLATRI_HOOK_MINOR: readonly (readonly [number, number, number])[] = [
   // Bar 1
@@ -100,6 +112,48 @@ export const BOSS_TRACKS: Record<BossTrackId, BossTrack> = {
     arp: [0, 3, 7, 12, 15, 12, 7, 3],
     doubleHats: true,
     octaveLead: true,
+  },
+  dark_intro: {
+    id: "dark_intro", bpm: 70, root: 50, lengthSteps: 64, leadWave: "sine",
+    lead: [[0, 19, 4], [4, 15, 4], [8, 17, 6], [32, 19, 4], [36, 15, 4], [40, 17, 4], [44, 20, 8]],
+    bassRoots: [0, -4, -7, -5], drums: "heartbeat", drone: true,
+  },
+  dark_p1: {
+    id: "dark_p1", bpm: 92, root: 50, lengthSteps: 64, leadWave: "sine",
+    lead: DARK_HOOK, bassRoots: [0, -4, -7, -5], drums: "heartbeat", drone: true,
+  },
+  // Dungeon: chains-and-metal drive, pulsing bass, a 16th arp and the hook on a square lead.
+  dark_p2: {
+    id: "dark_p2", bpm: 124, root: 50, lengthSteps: 64, leadWave: "square",
+    lead: DARK_HOOK, bassRoots: [0, -4, -7, -5], arp: [0, 3, 7, 12, 7, 3, 0, -5], doubleHats: true, drums: "full",
+  },
+  // Abyss: full intensity, the hook in octaves over a fast arp and a descending bass run.
+  dark_p3: {
+    id: "dark_p3", bpm: 168, root: 50, lengthSteps: 64, leadWave: "square",
+    lead: DARK_HOOK, bassRoots: [0, -2, -4, -5], arp: [0, 3, 7, 12, 15, 12, 7, 3], doubleHats: true, octaveLead: true, drums: "full",
+  },
+  // Reveal sting: a low saw hit and the hook's first notes, held over a drone.
+  dark_reveal: {
+    id: "dark_reveal", bpm: 80, root: 38, lengthSteps: 64, leadWave: "sawtooth",
+    lead: [[0, 12, 8], [8, 7, 8], [16, 19, 4], [20, 15, 4], [24, 17, 8], [32, 12, 16], [48, 11, 16]],
+    bassRoots: [0, 0, -1, -1], drums: "heartbeat", drone: true,
+  },
+  // Black Sun: a rising tension loop with a low pulse.
+  dark_black_sun: {
+    id: "dark_black_sun", bpm: 140, root: 45, lengthSteps: 64, leadWave: "sawtooth",
+    lead: [[0, 12, 2], [4, 13, 2], [8, 14, 2], [12, 15, 2], [16, 16, 2], [20, 17, 2], [24, 18, 2], [28, 19, 2], [32, 20, 2], [36, 21, 2], [40, 22, 2], [44, 23, 2], [48, 24, 4], [56, 24, 8]],
+    bassRoots: [0, 0, 0, 0], arp: [0, 1, 0, 1], drums: "heartbeat", drone: true,
+  },
+  // Good ending: the lullaby in D major, warm and unhurried.
+  dark_good: {
+    id: "dark_good", bpm: 100, root: 50, lengthSteps: 64, leadWave: "triangle",
+    lead: DARK_HOOK.map(([step, semi, len]) => [step, semi === 15 ? 16 : semi === 20 ? 21 : semi === 12 ? 12 : semi, len] as [number, number, number]),
+    bassRoots: [0, -5, -3, 0], arp: [0, 4, 7, 12],
+  },
+  // Bad ending: the lullaby slowed, an octave down and detuned by a semitone under a drone.
+  dark_bad: {
+    id: "dark_bad", bpm: 60, root: 37, lengthSteps: 64, leadWave: "sawtooth",
+    lead: DARK_HOOK, bassRoots: [0, -1, -4, -5], drums: "heartbeat", drone: true,
   },
   solatri_outro: {
     id: "solatri_outro", bpm: 120, root: 57, lengthSteps: 64, leadWave: "triangle",
@@ -163,7 +217,7 @@ class GameAudio {
       const bt = BOSS_TRACKS[id as BossTrackId];
       if (this.bossTrack === bt && !this.pendingBossTrack) return;
       // Bar-aligned switch between combat phases (p1 <-> p2 <-> p3)
-      if (this.bossTrack && (id === "solatri_p2" || id === "solatri_p3") && this.bossTrack.id.startsWith("solatri_p")) {
+      if (this.bossTrack && (((id === "solatri_p2" || id === "solatri_p3") && this.bossTrack.id.startsWith("solatri_p")) || (id === "dark_p2" && this.bossTrack.id === "dark_p1") || ((id === "dark_p3" || id === "dark_black_sun") && (this.bossTrack.id === "dark_p3" || this.bossTrack.id === "dark_black_sun")))) {
         this.pendingBossTrack = bt;
         return;
       }
@@ -254,8 +308,14 @@ class GameAudio {
         const aSemi = bt.arp[s % bt.arp.length] ?? 0;
         this.note(out, "square", hz(bt.root + aSemi + 12), this.nextTime, stepDur * 0.65, 0.16);
       }
-      // Drums (skip heavy drums on intro)
-      if (bt.id !== "solatri_intro") {
+      if (bt.drone && inBar === 0) {
+        const rootOff = bt.bassRoots[bar % bt.bassRoots.length] ?? 0;
+        this.note(out, "sawtooth", hz(bt.root + rootOff - 12), this.nextTime, stepDur * 15, 0.12);
+      }
+      if (bt.drums === "heartbeat") {
+        if (inBar === 0 || inBar === 8) this.noise(out, this.nextTime, 0.07, 0.5, 90);
+        if (inBar === 2 || inBar === 10) this.noise(out, this.nextTime, 0.05, 0.3, 90);
+      } else if (bt.id !== "solatri_intro" && bt.drums !== "none") {
         if (inBar === 0 || inBar === 6 || inBar === 10) this.noise(out, this.nextTime, 0.06, 0.45, 110);
         if (inBar === 4 || inBar === 12) this.noise(out, this.nextTime, 0.07, 0.35, 1400);
         if (bt.doubleHats || inBar % 2 === 0) this.noise(out, this.nextTime, 0.03, 0.14, 4800);
@@ -304,7 +364,7 @@ class GameAudio {
     src.start(at);
   }
 
-  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill" | "shot" | "charge" | "finisher" | "chestOpen" | "cardFlip" | "rareReveal" | "legendary" | "cardPick" | "shield" | "earthquake" | "fallSave" | "phase" | "platform" | "plume" | "airGun" | "airRocket" | "airBlastSm" | "airBlastMd" | "airBlastLg" | "airPhase" | "airOverheat" | "airSiren" | "airLaser" | "airDefeat") {
+  sfx(kind: "jump" | "dash" | "boom" | "die" | "spring" | "checkpoint" | "finish" | "punch" | "kill" | "shot" | "charge" | "finisher" | "chestOpen" | "cardFlip" | "rareReveal" | "legendary" | "cardPick" | "shield" | "earthquake" | "fallSave" | "phase" | "platform" | "plume" | "airGun" | "airRocket" | "airBlastSm" | "airBlastMd" | "airBlastLg" | "airPhase" | "airOverheat" | "airSiren" | "airLaser" | "airDefeat" | "darkFloor" | "darkKill") {
     const ctx = this.ctx;
     const out = this.sfxGain;
     if (!ctx || !out || this.settings.sfx === 0) return;
@@ -358,6 +418,19 @@ class GameAudio {
       case "dash":
         this.noise(out, t, 0.18, 0.7, 2500);
         this.note(out, "sawtooth", 900, t, 0.15, 0.25, 200);
+        break;
+      case "darkFloor":
+        // Floor-break stinger: low crack, falling rumble and a dark minor sting.
+        this.noise(out, t, 0.9, 1, 300);
+        this.note(out, "sawtooth", 110, t, 0.9, 0.5, 30);
+        this.note(out, "square", 233, t + 0.08, 0.5, 0.25, 220);
+        this.note(out, "square", 277, t + 0.08, 0.5, 0.2, 260);
+        break;
+      case "darkKill":
+        // Final blow: heavy impact then a long, ringing tail.
+        this.noise(out, t, 0.6, 1, 900);
+        this.note(out, "square", 90, t, 0.8, 0.7, 25);
+        this.note(out, "triangle", 880, t + 0.1, 1.4, 0.3, 440);
         break;
       case "boom":
         this.noise(out, t, 0.4, 1, 600);

@@ -3,6 +3,7 @@
 import { IN_AIM_DOWN, IN_AIM_LEFT, IN_AIM_RIGHT, IN_AIM_UP, IN_ATTACK, IN_RANGED, IN_DASH, IN_DOWN, IN_JUMP, IN_LEFT, IN_RIGHT, IN_UP } from "./input";
 import { TILE, tileAt, type Level } from "./level";
 import { activePlatformMask, collisionLevel, gateOpen, platformPosition, platformSolid, pressStageSwitches, stageHits, ziplinePoint } from "./stageMechanics";
+import { breakCages, breakCrystal, darkMirror, mirrorShot, createDark, damageDark, darkBody, darkCollisionTiles, darkMechanics, darkTangible, hashDark, killCrow, reflectDarkShot, shotRadius, updateFinale, DARK_TUNING, type DarkState } from "./dark";
 import { bossBody, damageBoss, createBoss, hashBoss, updateBoss, type BossState } from "./boss";
 import { createAirState, hashAir, stepAir, type AirState } from "./air";
 import { CAMPAIGN_LEVELS } from "./level";
@@ -185,6 +186,7 @@ export interface SimState {
   platform: number;
   phaseMask: number;
   boss: BossState | null;
+  dark: DarkState | null;
   air: AirState | null;
   loadout: Loadout;
   shields: number;
@@ -193,6 +195,8 @@ export interface SimState {
   lastSafeX: number;
   lastSafeY: number;
   pendingChest: number;
+  /** Finale only: the phase a halted transition leads to, or -1. Completed by the untimed cinematic or the verifier. */
+  pendingTransition: number;
   pendingOffer: number[];
   pendingPicks: number[];
   chestX: number;
@@ -396,6 +400,7 @@ export function createSim(level: Level, loadout: readonly number[] = emptyLoadou
     platform: -1,
     phaseMask: activePlatformMask(level, 0),
     boss: level.boss ? createBoss(level.boss) : null,
+    dark: level.finale ? createDark(level.finale) : null,
     air: level.aerial ? createAirState(stats.fallSave) : null,
     loadout: cards,
     shields: stats.shieldCapacity,
@@ -404,6 +409,7 @@ export function createSim(level: Level, loadout: readonly number[] = emptyLoadou
     lastSafeX: start.x,
     lastSafeY: start.y,
     pendingChest: -1,
+    pendingTransition: -1,
     pendingOffer: [],
     pendingPicks: [],
     chestX: 0,
@@ -720,6 +726,7 @@ function updatePlayerShots(level: Level, s: SimState) {
       shot.y = y + Math.trunc(shot.vy * i / count);
       const r = shot.charged ? 9 : 3;
       const box = { x: Math.floor(shot.x / SUB) - r, y: Math.floor(shot.y / SUB) - r, w: r * 2, h: r * 2 };
+      if (shot.charged && s.dark && level.finale && breakCages(level.finale, s.dark, box)) s.events |= EV_KILL;
       if (solidIn(level, box)) { breakShot(s, shot); break; }
       for (const [index, enemy] of s.enemies.entries()) {
         if (enemy.state === "dead" || shot.hitEnemies.includes(index) || !overlaps(box, enemyBox(enemy))) continue;
@@ -740,6 +747,26 @@ function updatePlayerShots(level: Level, s: SimState) {
         if (overlaps(box, bossBody(boss))) {
           s.events |= damageBoss(boss, shot.charged ? 4 : 1, shot.charged);
           breakShot(s, shot);
+        }
+      }
+      const dark = s.dark;
+      if (shot.life > 0 && dark && dark.started && !dark.cleared) {
+        for (const ds of dark.shots) {
+          if (ds.life <= 0) continue;
+          const r = shotRadius(ds.kind);
+          if (!overlaps(box, { x: Math.floor(ds.x / SUB) - r, y: Math.floor(ds.y / SUB) - r, w: r * 2, h: r * 2 })) continue;
+          if ((ds.kind === "crow" || ds.kind === "orb") && killCrow(ds, s.player)) { s.events |= EV_KILL; if (!shot.charged) { breakShot(s, shot); break; } }
+          else if (shot.charged && ds.kind === "paleDagger") s.events |= reflectDarkShot(dark, ds);
+        }
+        if (shot.life > 0 && breakCrystal(dark, box)) { s.events |= EV_KILL; if (!shot.charged) { breakShot(s, shot); continue; } }
+        if (shot.life > 0 && !shot.charged && darkMirror(dark) && overlaps(box, darkBody(dark))) {
+          // C6 mirror guard: plain shots come back as daggers; melee and the charged wave still land.
+          mirrorShot(dark, s.player); breakShot(s, shot); continue;
+        }
+        if (shot.life > 0 && darkTangible(dark) && !shot.hitEnemies.includes(-1) && overlaps(box, darkBody(dark))) {
+          shot.hitEnemies.push(-1);
+          s.events |= damageDark(dark, shot.charged ? DARK_TUNING.dmgCharged : DARK_TUNING.dmgShot);
+          if (!shot.charged) breakShot(s, shot);
         }
       }
     }
@@ -949,6 +976,46 @@ export function chooseChest(s: SimState, offerIndex: number) {
   s.prevInput = 0;
 }
 
+/**
+ * Finishes a halted finale transition: swaps the arena to the next phase and starts the fixed landing.
+ * Takes no input and no picks, so the client (after its untimed cinematic) and the verifier agree.
+ */
+export function completeTransition(level: Level, s: SimState) {
+  if (s.pendingTransition < 0 || !level.finale || !s.dark) throw new Error("لا يوجد انتقال طور معلّق");
+  const prior = s.dark;
+  s.dark = createDark(level.finale, s.pendingTransition);
+  s.dark.landing = DARK_TUNING.landing;
+  s.dark.flawlessMask = prior.flawlessMask | (prior.flawless ? 1 << prior.phase : 0);
+  s.pendingTransition = -1;
+  s.player = spawnPlayer(s.checkX, s.checkY);
+  s.player.y -= 48 * SUB;
+  s.playerShots = [];
+  s.platform = -1;
+  s.invuln = 0;
+  s.quakeArmed = false;
+  s.lastSafeX = s.player.x;
+  s.lastSafeY = s.player.y + 48 * SUB;
+  s.prevInput = 0;
+}
+
+/** Shared boss-hit absorption: invulnerability, the barrier card, then shields. */
+function absorbBossHit(s: SimState): boolean {
+  if (s.invuln > 0) return true;
+  s.bossHits++;
+  if (cardStats(s.loadout).bossBarrier && s.bossHits % 2 === 0) {
+    s.invuln = 72;
+    s.events |= EV_SHIELD_ABSORB;
+    return true;
+  }
+  if (s.shields > 0) {
+    s.shields--;
+    s.invuln = 72;
+    s.events |= EV_SHIELD_ABSORB;
+    return true;
+  }
+  return false;
+}
+
 function tryFallSave(s: SimState): boolean {
   if (!s.fallSaveReady || !cardStats(s.loadout).fallSave) return false;
   s.fallSaveReady = false;
@@ -996,7 +1063,8 @@ function earthquake(level: Level, s: SimState) {
 /** Advance one fixed step. Mutates and returns state. */
 export function step(level: Level, s: SimState, input: number): SimState {
   s.events = 0;
-  if (s.pendingChest >= 0) return s;
+  if (s.pendingChest >= 0 || s.pendingTransition >= 0) return s;
+  if (s.dark && s.dark.landing > 0) input = 0;
   const pressed = input & ~s.prevInput;
   const released = s.prevInput & ~input;
   s.prevInput = input;
@@ -1035,6 +1103,12 @@ export function step(level: Level, s: SimState, input: number): SimState {
       s.lastSafeX = s.player.x;
       s.lastSafeY = s.player.y;
       if (level.boss && s.boss?.phase !== "defeated") s.boss = createBoss(level.boss);
+      // Phase checkpoint: the finale restarts the current phase with full hearts and a whole arena.
+      if (level.finale && s.dark) {
+        const flawlessMask = s.dark.flawlessMask;
+        s.dark = createDark(level.finale, s.dark.phase);
+        s.dark.flawlessMask = flawlessMask;
+      }
     }
     return s;
   }
@@ -1049,6 +1123,12 @@ export function step(level: Level, s: SimState, input: number): SimState {
     }
   }
   level = collisionLevel(level, s.switchMask, s.combatMask);
+  if (level.finale && s.dark) {
+    const tiles = darkCollisionTiles(level.tiles, level.finale, s.dark);
+    const mechanics = darkMechanics(s.dark, s.frame);
+    if (mechanics) level = { ...level, tiles, mechanics };
+    else if (tiles !== level.tiles) level = { ...level, tiles };
+  }
   const dir = (input & IN_RIGHT ? 1 : 0) - (input & IN_LEFT ? 1 : 0);
   if (dir !== 0) p.facing = dir;
   updatePlayerAttack(level, s, input, pressed);
@@ -1213,23 +1293,28 @@ export function step(level: Level, s: SimState, input: number): SimState {
   if (level.boss && s.boss) {
     updatePlayerShots(level, s);
     const stats = cardStats(s.loadout);
-    const result = updateBoss(level.boss, s.boss, p, box => attackHitsBox(p, box, stats.reachPx, stats.halfWidthPx), boss => {
-      if (s.invuln > 0) return true;
-      s.bossHits++;
-      if (stats.bossBarrier && s.bossHits % 2 === 0) {
-        s.invuln = 72;
-        s.events |= EV_SHIELD_ABSORB;
-        return true;
-      }
-      if (s.shields > 0) {
-        s.shields--;
-        s.invuln = 72;
-        s.events |= EV_SHIELD_ABSORB;
-        return true;
-      }
-      return false;
-    });
+    const result = updateBoss(level.boss, s.boss, p, box => attackHitsBox(p, box, stats.reachPx, stats.halfWidthPx), () => absorbBossHit(s));
     s.events |= result.events;
+    if (result.lethal) { die(s); return s; }
+  }
+  if (level.finale && s.dark) {
+    updatePlayerShots(level, s);
+    const stats = cardStats(s.loadout);
+    const result = updateFinale(level.finale, s.dark, p, box => attackHitsBox(p, box, stats.reachPx, stats.halfWidthPx), () => absorbBossHit(s));
+    s.events |= result.events;
+    if (s.dark.transition >= 0) {
+      // Phase threshold crossed: halt like a chest until the transition is completed.
+      s.pendingTransition = s.dark.transition;
+      s.playerShots = [];
+      return s;
+    }
+    if (s.dark.cleared) {
+      // The final boss has no chest: the killing blow finishes the run.
+      s.finished = true;
+      s.finishFrame = s.frame;
+      s.events |= EV_FINISH;
+      return s;
+    }
     if (result.lethal) { die(s); return s; }
   }
   if ((!s.boss || s.boss.phase === "defeated") && overlapsTile(level, b, "G", false) >= 0 && (s.switchMask & required) === required && (level.mechanics?.gates ?? []).every(gate => gateOpen(gate, s.switchMask, s.combatMask))) {
@@ -1239,7 +1324,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
     if (hasExitChest(level)) openChest(level, s, 1);
     return s;
   }
-  if (!level.boss) updatePlayerShots(level, s);
+  if (!level.boss && !level.finale) updatePlayerShots(level, s);
   updateEnemies(level, s);
   const priorCombatMask = s.combatMask;
   for (const gate of level.mechanics?.gates ?? []) {
@@ -1250,7 +1335,7 @@ export function step(level: Level, s: SimState, input: number): SimState {
   const newlyCleared = s.combatMask & ~priorCombatMask;
   if (level.id === "w2" && (newlyCleared & (1 << 2)) !== 0) openChest(level, s, 0);
   if (level.id === "w2" && (newlyCleared & (1 << 4)) !== 0) openChest(level, s, 2);
-  if (s.pendingChest < 0 && p.onGround && !stageHits(level, playerBox(p), s.frame) && overlapsTile(level, playerBox(p), "^", true) < 0 && overlapsTile(level, playerBox(p), "L", true) < 0) {
+  if (s.pendingChest < 0 && p.onGround && !stageHits(level, playerBox(p), s.frame) && overlapsTile(level, playerBox(p), "^", true) < 0 && overlapsTile(level, playerBox(p), "L", true) < 0 && (!level.finale || s.platform < 0)) {
     s.lastSafeX = p.x;
     s.lastSafeY = p.y;
   }
@@ -1263,7 +1348,7 @@ export function hashState(s: SimState): string {
   const shots = s.shots.map((shot) => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}`).join(";");
   const playerShots = s.playerShots.map(shot => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}:${Number(shot.charged)}:${shot.hitEnemies.join(".")}`).join(";");
   const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.platform, s.phaseMask, s.loadout.join("."), s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
-  const withBoss = s.boss ? `${hash},${hashBoss(s.boss)}` : hash;
+  const withBoss = (s.boss ? `${hash},${hashBoss(s.boss)}` : hash) + (s.dark ? `,${hashDark(s.dark)},${s.pendingTransition}` : "");
   return s.air ? `${withBoss},${hashAir(s.air)}` : withBoss;
 }
 

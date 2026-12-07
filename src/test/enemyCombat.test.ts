@@ -171,7 +171,7 @@ describe("enemy attack mechanics", () => {
     expect(enemyMuzzle(e)).toEqual({ x: 182 * SUB, y: 185 * SUB });
   });
   it("rejects old recording versions without changing approved results", () => {
-    expect(GAME_VERSION).toBe("15");
+    expect(GAME_VERSION).toBe("18");
     expect(() => assertCurrentGameVersion("1")).toThrow();
     expect(() => assertCurrentGameVersion("2")).toThrow();
     expect(() => assertCurrentGameVersion("3")).toThrow();
@@ -186,6 +186,7 @@ describe("enemy attack mechanics", () => {
     expect(() => assertCurrentGameVersion("12")).toThrow();
     expect(() => assertCurrentGameVersion("13")).toThrow();
     expect(() => assertCurrentGameVersion("14")).toThrow();
-    expect(() => assertCurrentGameVersion("15")).not.toThrow();
+    expect(() => assertCurrentGameVersion("15")).toThrow();
+    expect(() => assertCurrentGameVersion("18")).not.toThrow();
   });
 });

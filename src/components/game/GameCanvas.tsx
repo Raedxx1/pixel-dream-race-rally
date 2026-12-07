@@ -18,6 +18,7 @@ import { InputRecorder, verifyReplay } from "@/game/recorder";
 import { Renderer, VIEW_H, VIEW_W } from "@/game/render";
 import {
   chooseChest,
+  completeTransition,
   consumeSteps,
   createSim,
   formatTime,
@@ -49,7 +50,7 @@ import { RunVideoRecorder } from "@/game/video";
 import { DEFAULT_SKIN, SKINS, SKIN_STORAGE_KEY, isSkinId, skinById, type SkinId } from "@/game/skins";
 import { shouldPauseForFullscreenExit, shouldPauseForVisibility, type PauseReason } from "@/game/pause";
 import { StageAudio } from "@/game/stageAudio";
-import { BOSS_SEEN_KEYS, cinematicLine, createCinematic, advanceCinematic, recordGameplayStep, canCompleteAfterCinematic, type BossCinematic, type BossId, type CinematicKind } from "@/game/bossCinematic";
+import { BOSS_SEEN_KEYS, cinematicLine, createCinematic, advanceCinematic, cinematicAutoDone, cinematicCard, cinematicChoice, endingScene, skipToChoice, recordGameplayStep, canCompleteAfterCinematic, type BossCinematic, type BossId, type CinematicKind } from "@/game/bossCinematic";
 import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "@/game/boss";
 import {
   EV_AIR_BLAST_LG, EV_AIR_BLAST_MD, EV_AIR_BLAST_SM, EV_AIR_DEFEAT, EV_AIR_DODGE,
@@ -60,7 +61,7 @@ import { MobileControls } from "./MobileControls";
 import { TouchSettings } from "./TouchSettings";
 import { ChestOverlay, CardIcon } from "./ChestOverlay";
 import { CARD_DEFS, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
-import { nextLevelLoadout } from "@/game/progression";
+import { ENDING_FLAGS_KEY, NO_ENDINGS, endingUnlocked, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
 import { TouchInputs, DEFAULT_TOUCH, loadTouchSettings, saveTouchSettings, type TouchSettings as TouchPreferences } from "@/game/touchControls";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
@@ -171,6 +172,11 @@ function positionAimCursor(cursor: HTMLDivElement | null, canvas: HTMLCanvasElem
 }
 
 type Mode = "speedrun" | "practice";
+const bossIdOf = (lv: Level): BossId => (lv.finale ? "xdream_dark" : lv.aerial ? "solatri" : "khashmrita");
+/** Combat music of the final boss follows the phase the sim is in. */
+const darkTrack = (phase: number) => (phase >= 2 ? "dark_p3" : phase >= 1 ? "dark_p2" : "dark_p1");
+/** P1→P2 plays the first fall; P2→P3 plays the reveal and the fall into the Abyss. */
+const transitionScene = (to: number): CinematicKind => (to >= 2 ? "fall2" : "fall1");
 
 interface Split {
   name: string;
@@ -268,6 +274,11 @@ export function GameCanvas() {
   const [cinematic, setCinematic] = useState<BossCinematic | null>(null);
   const bossIntroPlayedRef = useRef(false);
   const bossDefeatPlayedRef = useRef(false);
+  // Client-only hit-stop/slow-mo after the final blow; the sim and recording stay paused meanwhile.
+  const killFreezeRef = useRef(0);
+  const killFreezeDoneRef = useRef(false);
+  const [endings, setEndings] = useState<EndingFlags>(NO_ENDINGS);
+  const endingsRef = useRef<EndingFlags>(NO_ENDINGS);
   const [bossHealth, setBossHealth] = useState<{ hp: number; playerHp: number } | null>(null);
   const [chest, setChest] = useState<{ offer: number[]; picks: number[]; boss: boolean } | null>(null);
   const levelPicksRef = useRef<number[][]>([]);
@@ -279,12 +290,19 @@ export function GameCanvas() {
 
   const finishCinematic = () => {
     const scene = cinematicRef.current;
-    const bossId: BossId = scene?.bossId ?? (levelRef.current.aerial ? "solatri" : "khashmrita");
+    const bossId: BossId = scene?.bossId ?? bossIdOf(levelRef.current);
     if (scene?.kind === "intro") {
       try { localStorage.setItem(BOSS_SEEN_KEYS[bossId], "seen"); } catch { /* Session still completes the scene. */ }
     }
     audio.setDuck(false);
     if (bossId === "solatri" && scene?.kind === "intro") audio.playMusic("solatri_p1");
+    if (bossId === "xdream_dark" && scene?.kind === "intro") audio.playMusic("dark_p1");
+    if ((scene?.kind === "fall1" || scene?.kind === "fall2") && simRef.current.pendingTransition >= 0) {
+      // The untimed scene is over: swap the arena. The verifier does the same with no input.
+      completeTransition(levelRef.current, simRef.current);
+      audio.sfx("airPhase");
+      audio.playMusic(darkTrack(simRef.current.dark?.phase ?? 1));
+    }
     cinematicRef.current = null;
     rendererRef.current.cinematic = null;
     keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
@@ -296,20 +314,45 @@ export function GameCanvas() {
     }
   };
   const beginCinematic = (kind: CinematicKind) => {
-    const bossId: BossId = levelRef.current.aerial ? "solatri" : "khashmrita";
+    const bossId: BossId = bossIdOf(levelRef.current);
     let seen = false;
     try { seen = localStorage.getItem(BOSS_SEEN_KEYS[bossId]) === "seen"; } catch { /* First encounter stays unskippable. */ }
     const scene = createCinematic(kind, skinById(skinRef.current).name, seen, bossId);
     audio.setDuck(true);
     if (bossId === "solatri") audio.playMusic(kind === "intro" ? "solatri_intro" : "solatri_outro");
+    if (bossId === "xdream_dark" && kind === "fall2") { audio.sfx("boom"); audio.playMusic("dark_reveal"); }
+    else if (bossId === "xdream_dark" && kind !== "fall1") audio.playMusic("dark_intro");
     cinematicRef.current = scene; rendererRef.current.cinematic = scene; setCinematic(scene);
     keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
   };
   const nextCinematicLine = () => {
     const scene = cinematicRef.current;
-    if (!scene) return;
+    // The final choice waits for one of its two buttons, never for a confirm press.
+    if (!scene || cinematicChoice(scene)) return;
     if (advanceCinematic(scene)) finishCinematic();
-    else setCinematic({ ...scene });
+    else {
+      if (cinematicChoice(scene)) audio.setDuck(false);
+      setCinematic({ ...scene });
+    }
+  };
+  /** Skipping the final boss's defeat scene still stops at the choice. */
+  const skipCinematic = () => {
+    const scene = cinematicRef.current;
+    if (scene && skipToChoice(scene)) { setCinematic({ ...scene }); return; }
+    finishCinematic();
+  };
+  /** The ending is cosmetic and local: saved on this device, never in the sim, the replay or the run. */
+  const chooseEnding = (ending: EndingId) => {
+    const current = cinematicRef.current;
+    if (!current || !cinematicChoice(current)) return;
+    const flags = withEnding(endingsRef.current, ending);
+    endingsRef.current = flags; setEndings(flags);
+    try { localStorage.setItem(ENDING_FLAGS_KEY, serializeEndingFlags(flags)); } catch { /* The ending still plays. */ }
+    const scene = endingScene(ending, current.playerName);
+    audio.setDuck(true);
+    audio.playMusic(ending === "good" ? "dark_good" : "dark_bad");
+    cinematicRef.current = scene; rendererRef.current.cinematic = scene; setCinematic(scene);
+    keysRef.current = 0; touchInputsRef.current.clear(); mouseButtonsRef.current = 0;
   };
 
   useEffect(() => {
@@ -332,8 +375,10 @@ export function GameCanvas() {
     const b = Number(localStorage.getItem(BEST_KEY));
     if (b > 0) setBest(b);
     try {
+      const flags = parseEndingFlags(localStorage.getItem(ENDING_FLAGS_KEY));
+      endingsRef.current = flags; setEndings(flags);
       const saved = localStorage.getItem(SKIN_STORAGE_KEY);
-      if (isSkinId(saved)) {
+      if (isSkinId(saved) && endingUnlocked(skinById(saved).requires, flags)) {
         skinRef.current = saved;
         setSkinId(saved);
         rendererRef.current = new Renderer(saved);
@@ -343,7 +388,7 @@ export function GameCanvas() {
     }
     const unlock = () => {
       audio.unlock();
-      audio.playMusic(screenRef.current.kind === "play" ? (levelRef.current.aerial ? "solatri_p1" : levelRef.current.theme) : "menu");
+      audio.playMusic(screenRef.current.kind === "play" ? (levelRef.current.aerial ? "solatri_p1" : levelRef.current.finale ? darkTrack(simRef.current.dark?.phase ?? 0) : levelRef.current.theme) : "menu");
     };
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
@@ -393,6 +438,7 @@ export function GameCanvas() {
   };
 
   const chooseSkin = (id: SkinId) => {
+    if (!endingUnlocked(skinById(id).requires, endingsRef.current)) return;
     skinRef.current = id;
     setSkinId(id);
     rendererRef.current = new Renderer(id);
@@ -455,7 +501,8 @@ export function GameCanvas() {
     cinematicRef.current = null; setCinematic(null); setBossHealth(null); setChest(null);
     levelPicksRef.current = []; exitPickRef.current = []; chestSelectionRef.current = [];
     initialLoadoutRef.current = [...initialLoadout]; inputBlockedRef.current = false; stageAudioRef.current = new StageAudio();
-    bossIntroPlayedRef.current = false; bossDefeatPlayedRef.current = false;
+    // Practice starts at a later phase skip the throne-room intro.
+    bossIntroPlayedRef.current = (lv.finale?.startPhase ?? 0) > 0; bossDefeatPlayedRef.current = false; killFreezeRef.current = 0; killFreezeDoneRef.current = false;
     levelRef.current = lv;
     simRef.current = createSim(lv, initialLoadout);
     recRef.current = new InputRecorder();
@@ -465,7 +512,7 @@ export function GameCanvas() {
     runningRef.current = true;
     setHud({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0, loadout: [...initialLoadout] });
     setScreen({ kind: "play" });
-    audio.playMusic(lv.aerial ? "solatri_intro" : lv.theme);
+    audio.playMusic(lv.aerial ? "solatri_intro" : lv.finale ? (lv.finale.startPhase > 0 ? darkTrack(lv.finale.startPhase) : "dark_intro") : lv.theme);
   }, []);
 
   const cancelActiveRun = useCallback(() => {
@@ -852,8 +899,27 @@ export function GameCanvas() {
         acc = 0;
         const scene = cinematicRef.current;
         scene.elapsed += dt;
-        if (padConfirm && !uiPad.confirm) nextCinematicLine();
+        if (cinematicChoice(scene)) {
+          // Gamepad: left/right moves between the two endings, confirm picks the focused one.
+          const buttons = Array.from(areaRef.current?.querySelectorAll<HTMLButtonElement>("[data-ending]") ?? []);
+          const index = buttons.findIndex((button) => button === document.activeElement);
+          if ((padLeft && !uiPad.left) || (padRight && !uiPad.right)) buttons[(index + 1) % Math.max(1, buttons.length)]?.focus();
+          else if (padConfirm && !uiPad.confirm && index >= 0) buttons[index]?.click();
+        } else if (padConfirm && !uiPad.confirm) nextCinematicLine();
+        if (cinematicRef.current && cinematicAutoDone(cinematicRef.current)) finishCinematic();
         if (++hudTick % 6 === 0 && cinematicRef.current) setCinematic({ ...cinematicRef.current });
+      } else if (runningRef.current && killFreezeRef.current > 0) {
+        acc = 0;
+        killFreezeRef.current -= dt;
+        if (killFreezeRef.current <= 0 && !bossDefeatPlayedRef.current) {
+          killFreezeRef.current = 0;
+          audio.setDuck(false);
+          bossDefeatPlayedRef.current = true; beginCinematic("defeat");
+        }
+      } else if (runningRef.current && s.pendingTransition >= 0) {
+        // A halted phase transition always goes through its untimed scene.
+        acc = 0;
+        beginCinematic(transitionScene(s.pendingTransition));
       } else if (runningRef.current && s.pendingChest >= 0) {
         acc = 0;
       } else if (runningRef.current) {
@@ -924,6 +990,18 @@ export function GameCanvas() {
               bossDefeatPlayedRef.current = true; beginCinematic("defeat"); acc = 0; break;
             }
           }
+          if (s.dark?.started && !bossIntroPlayedRef.current) {
+            bossIntroPlayedRef.current = true; beginCinematic("intro"); acc = 0; break;
+          }
+          if (s.dark && s.dark.phase === 2 && !s.dark.cleared) audio.playMusic(s.dark.attack === "blacksun" && s.dark.t < 300 ? "dark_black_sun" : "dark_p3");
+          if (s.pendingTransition >= 0) { audio.sfx("darkFloor"); beginCinematic(transitionScene(s.pendingTransition)); acc = 0; break; }
+          if (s.dark?.cleared && !bossDefeatPlayedRef.current && !killFreezeDoneRef.current) {
+            killFreezeDoneRef.current = true; killFreezeRef.current = reduced ? 1 : 900;
+            audio.sfx("darkKill"); audio.setDuck(true); acc = 0; break;
+          }
+          if (s.dark?.cleared && !bossDefeatPlayedRef.current) {
+            bossDefeatPlayedRef.current = true; beginCinematic("defeat"); acc = 0; break;
+          }
           if (s.boss && s.boss.phase !== "dormant" && !bossIntroPlayedRef.current) {
             bossIntroPlayedRef.current = true; beginCinematic("intro"); acc = 0; break;
           }
@@ -972,7 +1050,10 @@ export function GameCanvas() {
       ctx.setTransform(displayScale, 0, 0, displayScale, 0, 0);
       ctx.imageSmoothingEnabled = false;
       renderer.reducedMotion = reduced;
-      renderer.draw(ctx, lv, s, runningRef.current && !pausedRef.current ? dt : 0);
+      // Hit-stop: hold the frame for the first 150 ms, then slow-mo at 20% speed.
+      const freezeMs = killFreezeRef.current;
+      const visualDt = freezeMs > 0 ? (freezeMs > 750 ? 0 : dt * 0.2) : dt;
+      renderer.draw(ctx, lv, s, runningRef.current && !pausedRef.current ? visualDt : 0);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -994,7 +1075,7 @@ export function GameCanvas() {
     screen.kind === "play" || screen.kind === "levelDone" || screen.kind === "runDone");
   const levelLabel =
     mode === "speedrun"
-      ? `${level.aerial ? "مواجهة سولاتري" : level.boss ? "مواجهة أبوخشم" : `${AR.level} ${level.difficulty ?? 1}/${WORLDS.length}`} · ${level.name}`
+      ? `${level.aerial ? "مواجهة سولاتري" : level.finale ? "المواجهة الأخيرة" : level.boss ? "مواجهة أبوخشم" : `${AR.level} ${level.difficulty ?? 1}/${WORLDS.length}`} · ${level.name}`
       : level.name;
   statsRef.current = { baseFrames: doneFrames, baseDeaths: doneDeaths, levelLabel };
 
@@ -1053,8 +1134,21 @@ export function GameCanvas() {
                 <span aria-hidden="true" className="absolute bottom-3 left-3 text-accent">←</span>
               </Button>
               <span className="absolute left-2 top-2 bg-background/90 px-2 py-1 text-[10px] font-bold text-accent md:text-xs">المؤقت متوقف</span>
-              {cinematic.canSkip && <Button variant="secondary" size="sm" className="pointer-events-auto absolute right-2 top-2 h-7 text-xs" onClick={finishCinematic}>تخطي المشهد ←</Button>}
-              <p role="status" className="sr-only">{cinematicLine(cinematic).speaker}: {cinematicLine(cinematic).text}</p>
+              {cinematic.canSkip && !cinematicChoice(cinematic) && !cinematicCard(cinematic) && <Button variant="secondary" size="sm" className="pointer-events-auto absolute right-2 top-2 h-7 text-xs" onClick={skipCinematic}>تخطي المشهد ←</Button>}
+              <p role="status" className="sr-only">{cinematicLine(cinematic).speaker}: {cinematicLine(cinematic).text}{cinematicCard(cinematic)?.title} {cinematicCard(cinematic)?.note}</p>
+              {cinematicChoice(cinematic) && (
+                <div role="group" aria-label="اختر النهاية" onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("[data-ending]"));
+                  buttons[(buttons.findIndex(b => b === document.activeElement) + 1) % buttons.length]?.focus();
+                }} className="pointer-events-auto absolute inset-x-0 bottom-[8%] flex flex-col items-center gap-2 px-3">
+                  <p className="rounded-md bg-background/80 px-3 py-1 text-xs font-bold text-foreground md:text-base">وش تختار؟</p>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <Button type="button" data-ending="good" onClick={() => chooseEnding("good")} className="h-auto border-2 border-accent bg-card px-5 py-2 text-sm font-black text-accent hover:bg-accent hover:text-accent-foreground md:px-8 md:py-3 md:text-xl">أرفض</Button>
+                    <Button type="button" data-ending="bad" onClick={() => chooseEnding("bad")} className="h-auto border-2 border-primary bg-card px-5 py-2 text-sm font-black text-primary hover:bg-primary hover:text-primary-foreground md:px-8 md:py-3 md:text-xl">أندمج معك</Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {playing && bossHealth && <p className="sr-only" role="status">صحة خشمريتا: {bossHealth.hp} من 12. صحتك: {bossHealth.playerHp} من 3.</p>}
@@ -1317,24 +1411,27 @@ export function GameCanvas() {
               <div className="grid w-full max-w-2xl grid-cols-3 gap-2 md:gap-3">
                 {SKINS.map((sk) => {
                   const chosen = sk.id === skinId;
+                  const locked = !endingUnlocked(sk.requires, endings);
                   return (
                     <button
                       key={sk.id}
                       type="button"
+                      disabled={locked}
+                      aria-label={locked ? `${sk.name} — مقفلة` : undefined}
                       onClick={() => chooseSkin(sk.id)}
                       onPointerEnter={() => setHoverSkin(sk.id)}
                       onPointerLeave={() => setHoverSkin(null)}
                       aria-pressed={chosen}
-                      className={`flex flex-col items-center gap-0.5 rounded-xl border-2 bg-card/80 px-1 py-2 hover:bg-card ${chosen ? "border-accent" : "border-primary/40"}`}
+                      className={`flex flex-col items-center gap-0.5 rounded-xl border-2 bg-card/80 px-1 py-2 hover:bg-card disabled:opacity-60 ${chosen ? "border-accent" : "border-primary/40"}`}
                       style={chosen ? { boxShadow: `0 0 18px -4px ${sk.fx.accent}` } : undefined}
                     >
-                      <SkinPreview skinId={sk.id} active={chosen || hoverSkin === sk.id} />
+                      <span className={locked ? "brightness-0" : undefined}><SkinPreview skinId={sk.id} active={!locked && (chosen || hoverSkin === sk.id)} /></span>
                       <span className="text-sm font-black md:text-base">
-                        {sk.name}
+                        {locked ? "🔒 ؟؟؟" : sk.name}
                         {chosen ? " ✓" : ""}
                       </span>
                       <span className="text-[10px] font-bold text-muted-foreground md:text-xs">
-                        {sk.tag}
+                        {locked ? "اهزم البوس الأخير عشان تفتحها" : sk.tag}
                       </span>
                     </button>
                   );
@@ -1377,7 +1474,7 @@ export function GameCanvas() {
 
           {screen.kind === "levelDone" && !cinematic && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-background/80 text-center">
-              <p className="text-3xl font-black text-primary md:text-4xl">{level.aerial ? AR.solatriDefeatTitle : level.boss ? "هزمت أبوخشم!" : AR.levelDone}</p>
+              <p className="text-3xl font-black text-primary md:text-4xl">{level.finale ? "هزمت اكس دريم الأسود!" : level.aerial ? AR.solatriDefeatTitle : level.boss ? "هزمت أبوخشم!" : AR.levelDone}</p>
               <p className="text-xl font-bold">
                 {AR.split}:{" "}
                 <span dir="ltr" className="tabular-nums">
@@ -1402,7 +1499,7 @@ export function GameCanvas() {
               <div className="mt-2 flex flex-wrap justify-center gap-3">
                 {(mode === "speedrun" || levelIdx < PRACTICE_LEVELS.length - 1) && (
                   <Button type="button" onClick={nextLevel} className={`h-auto ${bigBtn}`}>
-                    {levels[levelIdx + 1]?.aerial ? AR.solatriFaceLabel : levels[levelIdx + 1]?.boss ? "واجه أبوخشم ←" : level.aerial ? AR.solatriNextLabel : level.boss ? "كمل للمرحلة الثالثة ←" : AR.next}
+                    {levels[levelIdx + 1]?.finale ? "واجه اكس دريم الأسود ←" : levels[levelIdx + 1]?.aerial ? AR.solatriFaceLabel : levels[levelIdx + 1]?.boss ? "واجه أبوخشم ←" : level.aerial ? AR.solatriNextLabel : level.boss ? "كمل للمرحلة الثالثة ←" : AR.next}
                   </Button>
                 )}
                 {mode === "practice" && (

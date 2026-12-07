@@ -40,9 +40,11 @@ import { ENEMY_PALETTE } from "./enemyArt";
 import { drawStage } from "./stageRender";
 import { StageAnimation } from "./stageAnimation";
 import { drawBossArena, drawBossCinematic, drawBossHud } from "./bossRender";
+import { darkPrisonerMood, drawDarkArena, drawDarkCinematic, drawDarkHud } from "./darkRender";
 import { drawAirBattle, drawSolatriCinematic } from "./airRender";
 import type { BossCinematic } from "./bossCinematic";
 import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "./boss";
+import { EV_DARK_FLOOR } from "./dark";
 import { CARD_DEFS, cardStats } from "./cards";
 
 const rarityColors = new Map<string, string>();
@@ -556,6 +558,17 @@ export class Renderer {
     const fx = this.skin.fx;
     const dust = fx.dust;
     const stats = cardStats(s.loadout);
+    if (s.dark && s.events & EV_BOSS_HIT) {
+      this.burst(s.dark.x / SUB, s.dark.y / SUB - 14, 8, ["#c58cff", "#ffffff"], 2.2, 2, .04, true);
+    }
+    if (s.dark && s.dark.phase >= 1) {
+      // The prisoners watch the fight: they cheer a hit on him and worry when the hero is hurt.
+      if (s.events & EV_BOSS_HURT) darkPrisonerMood("worried", 900);
+      else if (s.events & EV_BOSS_HIT) darkPrisonerMood("cheer", 500);
+      if (s.events & EV_BOSS_HURT) this.shake = Math.max(this.shake, this.reducedMotion ? 0 : 3);
+    }
+    if (s.pendingTransition >= 0) { darkPrisonerMood("shake", 1500); this.shake = Math.max(this.shake, this.reducedMotion ? 0 : 6); }
+    if (s.dark && s.events & EV_DARK_FLOOR) { this.shake = Math.max(this.shake, this.reducedMotion ? 0 : 5); this.burst(s.dark.x / SUB, s.dark.y / SUB, 24, ["#6b6480", "#3a3550"], 2.5, 3, .12, false); }
     if (s.boss && s.events & EV_BOSS_HIT) {
       this.burst(s.boss.x / SUB, s.boss.y / SUB + 30, 12, [fx.accent, ENEMY_PALETTE.shine], 2.5, 2, .04, true);
       if (!reducedMotion) this.shake = 3;
@@ -740,9 +753,9 @@ export class Renderer {
     if (p.onGround && Math.abs(p.vx) > 400 && t % 6 === 0) this.burst(px + PW / 2, py + PH, 1, ["#e3b878"], 0.6, 2, -0.01);
 
     // camera
-    const inBossArena = level.boss && s.boss && s.boss.phase !== "dormant";
-    const targetX = inBossArena && level.boss ? (level.boss.left + level.boss.right) / 2 - VIEW_W / 2 : px + PW / 2 - VIEW_W / 2 + p.facing * 36;
-    const targetY = inBossArena && level.boss ? level.boss.floor - VIEW_H + 30 : py - VIEW_H / 2 + 10;
+    const fightArena = level.boss && s.boss && s.boss.phase !== "dormant" ? level.boss : level.finale && s.dark ? level.finale : null;
+    const targetX = fightArena ? (fightArena.left + fightArena.right) / 2 - VIEW_W / 2 : px + PW / 2 - VIEW_W / 2 + p.facing * 36;
+    const targetY = fightArena ? fightArena.floor - VIEW_H + (fightArena === level.finale ? 46 : 30) : py - VIEW_H / 2 + 10;
     this.camX += (targetX - this.camX) * 0.1;
     this.camY += (targetY - this.camY) * 0.1;
     this.camX = Math.max(Math.min(0, (level.width * TILE - VIEW_W) / 2), Math.min(level.width * TILE - VIEW_W, this.camX));
@@ -961,6 +974,7 @@ export class Renderer {
 
     this.stageAnimation.sample(level, s.frame, s.switchMask, s.combatMask);
     drawStage(ctx, level, s.frame, s.switchMask, px + PW / 2, py + PH / 2, cx, this.stageAnimation, this.reducedMotion, s.combatMask, (level.mechanics?.gates ?? []).filter(g => g.arenaId !== undefined).map(g => s.enemies.filter(e => e.arenaId === g.arenaId && e.state !== "dead").length), s.zipline, VIEW_W);
+    if (level.finale && s.dark) drawDarkArena(ctx, level.finale, s.dark, this.reducedMotion ? s.frame : t, this.reducedMotion, A.dream);
     if (level.boss && s.boss) drawBossArena(ctx, level.boss, s.boss, this.reducedMotion ? s.frame : t, this.reducedMotion);
 
     // Enemies and their shots are part of the deterministic simulation.
@@ -1159,6 +1173,8 @@ export class Renderer {
       ctx.save(); ctx.translate((VIEW_W - 480) / 2, 0);
       drawBossHud(ctx, s.boss); ctx.restore();
     }
+    if (s.dark && !this.cinematic) drawDarkHud(ctx, s.dark, t, VIEW_W);
+    if (this.cinematic && s.dark) drawDarkCinematic(ctx, this.cinematic, s.dark, A.dream, this.reducedMotion, VIEW_W, VIEW_H);
     if (this.cinematic && s.boss) drawBossCinematic(ctx, this.cinematic, s.boss, this.skin.id, A.dream, this.reducedMotion, VIEW_W, VIEW_H);
     if (this.flash > 0) {
       ctx.fillStyle = `rgba(255,240,200,${this.flash})`;

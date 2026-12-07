@@ -1,6 +1,6 @@
 import { paintKhashmrita, type BossPalette } from "./bossArt";
 import { bossNose, BOSS_RULES, type BossState, type BossArena } from "./boss";
-import { cinematicLine, CINEMATIC_LINE_COUNT, type BossCinematic } from "./bossCinematic";
+import { cinematicLine, cinematicLineCount, type BossCinematic } from "./bossCinematic";
 import { getSkinCanvas } from "./skinSprites";
 import { skinById, type SkinId } from "./skins";
 import { drawBossScenery } from "./bossScenery";
@@ -249,6 +249,6 @@ export function drawBossCinematic(ctx: CanvasRenderingContext2D, scene: BossCine
   ctx.direction = "rtl"; ctx.textAlign = "right"; ctx.font = "bold 10px Cairo"; ctx.fillStyle = P.gold; ctx.fillText(line.speaker, 451, 207);
   ctx.fillStyle = P.cloth; ctx.font = "bold 11px Cairo";
   wrap(ctx, line.text).forEach((text, i) => ctx.fillText(text, 451, 226 + i * 17));
-  ctx.fillStyle = P.gold; ctx.globalAlpha = .6; ctx.fillRect(28, 263, 424 * (scene.lineIndex + 1) / CINEMATIC_LINE_COUNT[scene.kind], 1);
+  ctx.fillStyle = P.gold; ctx.globalAlpha = .6; ctx.fillRect(28, 263, 424 * (scene.lineIndex + 1) / cinematicLineCount("khashmrita", scene.kind), 1);
   ctx.restore();
 }

@@ -13,7 +13,7 @@ if (!arena) throw new Error("Missing boss arena");
 describe("Khashmrita boss encounter", () => {
   it("places only the first of the planned three bosses after world two for now", () => {
     expect(WORLDS.map(w => !!w.boss)).toEqual([false, false, false, false, false]);
-    expect(CAMPAIGN_LEVELS.map(w => w.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5"]);
+    expect(CAMPAIGN_LEVELS.map(w => w.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
   });
   it("never advances the timer or input recording during either cinematic", () => {
     for (const kind of ["intro", "defeat"] as const) {
@@ -99,6 +99,6 @@ describe("Khashmrita boss encounter", () => {
     expect(EV_PHASE & EV_BOSS_DEFEAT).toBe(0);
   });
   it("rejects recordings from the previous boss-free rules", () => {
-    expect(GAME_VERSION).toBe("15"); expect(() => assertCurrentGameVersion("13")).toThrow("تغيّرت قواعد اللعبة");
+    expect(GAME_VERSION).toBe("18"); expect(() => assertCurrentGameVersion("13")).toThrow("تغيّرت قواعد اللعبة");
   });
 });

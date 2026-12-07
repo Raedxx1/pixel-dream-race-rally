@@ -34,9 +34,9 @@ function loadoutWith(...ids: CardId[]) {
 
 describe("Solatri aerial boss fight", () => {
   it("places Solatri after world 4 in both speedrun and practice", () => {
-    expect(CAMPAIGN_LEVELS.map(l => l.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5"]);
+    expect(CAMPAIGN_LEVELS.map(l => l.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
     expect(PRACTICE_LEVELS.map(l => l.id)).toContain("solatri");
-    expect(GAME_VERSION).toBe("15");
+    expect(GAME_VERSION).toBe("18");
   });
 
   it("has a cosmetic plane theme for every playable skin", () => {
@@ -166,7 +166,7 @@ describe("Solatri aerial boss fight", () => {
 
   it("generalizes cinematics for Solatri without touching sim state or Khashmrita", () => {
     expect(BOSS_SEEN_KEYS.solatri).toBe("xdm-solatri-intro-seen-v1");
-    expect(CINEMATIC_LINE_COUNT.solatri).toEqual({ intro: 6, defeat: 4 });
+    expect(CINEMATIC_LINE_COUNT.solatri).toEqual({ intro: 6, defeat: 5 });
     const intro = createCinematic("intro", "اكس دريم", false, "solatri");
     expect(intro.canSkip).toBe(false);
     expect(cinematicLine(intro).speaker).toBe("سولاتري");

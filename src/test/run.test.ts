@@ -26,9 +26,10 @@ function runFrames(level: Level, frames: number[]) {
 }
 
 describe("official run verification", () => {
-  it("rejects version 14 recordings instead of reinterpreting the new Solatri reward", () => {
+  it("rejects version 15 recordings: the campaign now ends with the final boss", () => {
     expect(() => assertCurrentGameVersion("14")).toThrow("تغيّرت قواعد اللعبة");
-    expect(() => assertCurrentGameVersion("15")).not.toThrow();
+    expect(() => assertCurrentGameVersion("16")).toThrow("تغيّرت قواعد اللعبة");
+    expect(() => assertCurrentGameVersion("18")).not.toThrow();
   });
   it("derives the segment time and deaths from the replay, not client claims", () => {
     const frames = [0];
@@ -92,5 +93,14 @@ describe("official run verification", () => {
         0,
       ),
     ).toThrow("تجاوزت الحد");
+  });
+});
+
+import { MAX_FINALE_FRAMES, decodeCheckedRle } from "@/game/run";
+describe("final boss time limit", () => {
+  it("allows the finale twenty minutes but ordinary worlds only ten", () => {
+    expect(() => decodeCheckedRle([0, MAX_LEVEL_FRAMES + 1])).toThrow("مدة المرحلة");
+    expect(decodeCheckedRle([0, MAX_LEVEL_FRAMES + 1], MAX_FINALE_FRAMES)).toHaveLength(MAX_LEVEL_FRAMES + 1);
+    expect(() => decodeCheckedRle([0, MAX_FINALE_FRAMES + 1], MAX_FINALE_FRAMES)).toThrow("مدة المرحلة");
   });
 });

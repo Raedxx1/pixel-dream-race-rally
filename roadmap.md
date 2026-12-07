@@ -21,3 +21,10 @@
 - [x] Fix Solatri background motion and verify continuous scrolling in dialogue, combat, and reduced-motion mode
 - [x] Smooth Solatri scenery drift and make flags scroll with the skyline while waving; verify desktop and mobile
 - [x] Fix distant stage sound spam in Neon Desert; test nearby cues and verify entry, pause, resume, and music in live play
+
+## Final boss visuals (requested)
+- [x] Bigger, more menacing boss with more detail in every phase
+- [ ] Bigger arena maps (kept: sim geometry fixed for fair replays); [x] richer animated backgrounds with lights
+- [x] Many boss animations: flying, idle, attacks; dark aura
+- [ ] Replace every remaining geometric X Dream Dark attack with detailed animated art, in phase order, without changing collisions or replay rules
+- [ ] Inspect an ordered sheet of every phase 1/2/3 attack and Black Sun, then run final-boss regression tests and check the build

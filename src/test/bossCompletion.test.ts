@@ -27,7 +27,7 @@ describe("completion after boss cinematics (shared by practice and speedrun)", (
     expect(state.frame).toBe(1234);
     expect(state.finishFrame).toBe(1234);
   });
-  it("withholds completion until all four Solatri outro lines are confirmed", () => {
+  it("withholds completion until all five Solatri outro lines (the teaser included) are confirmed", () => {
     const state = createSim(SOLATRI_TRIAL);
     if (!state.air) throw new Error("Missing aerial state");
     state.air.boss.phase = "defeated";
@@ -38,10 +38,10 @@ describe("completion after boss cinematics (shared by practice and speedrun)", (
     const before = hashState(state);
     expect(canCompleteAfterCinematic(state, null, false)).toBe(false);
     let scene = createCinematic("defeat", "اكس دريم", false, "solatri");
-    for (let line = 0; line < 4; line++) {
+    for (let line = 0; line < 5; line++) {
       expect(canCompleteAfterCinematic(state, scene, true)).toBe(false);
       recordGameplayStep(SOLATRI_TRIAL, state, recorder, 64, scene);
-      expect(advanceCinematic(scene)).toBe(line === 3);
+      expect(advanceCinematic(scene)).toBe(line === 4);
     }
     expect(canCompleteAfterCinematic(state, null, true)).toBe(true);
     expect(state.finishFrame).toBe(1234);

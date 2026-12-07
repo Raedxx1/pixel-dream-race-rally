@@ -107,6 +107,8 @@ export const PLANE_THEMES: Record<SkinId, PlaneTheme> = {
     glass: "#6be4ff",
     style: "delta",
   },
+  gold: { body: "#f2b632", shade: "#b9781a", accent: "#ffffff", trim: "#ffe58a", glass: "#fff3c9", style: "rocket" },
+  shadow: { body: "#1b1326", shade: "#0b0812", accent: "#ff3b1f", trim: "#7c3aed", glass: "#a855f7", style: "rocket" },
 };
 
 export interface CharacterPlaneOptions {
@@ -183,7 +185,7 @@ const planeFlashBodies = new Map<SkinId, HTMLCanvasElement>();
 
 function emblem(g: Grid, id: SkinId, color: string) {
   // Small geometric squadron marks; no real-world logos or insignia.
-  if (id === "dream") {
+  if (id === "dream" || id === "gold" || id === "shadow") {
     g.rect(29, 16, 5, 2, color);
     g.rect(31, 14, 2, 6, color);
   } else if (id === "batoot") {
@@ -330,6 +332,8 @@ const HEAD_CROPS: Record<SkinId, readonly [number, number, number, number]> = {
   mohammed: [3, 0, 18, 13],
   mizix: [4, 0, 16, 17],
   kemo: [5, 0, 15, 15],
+  gold: [2, 0, 20, 17],
+  shadow: [2, 0, 20, 17],
 };
 
 function drawCockpitPilot(ctx: CanvasRenderingContext2D, id: SkinId, opts: CharacterPlaneOptions) {

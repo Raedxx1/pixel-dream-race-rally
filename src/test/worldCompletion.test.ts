@@ -30,7 +30,7 @@ import world1 from "./fixtures/world-1-replay.json";
   });
 
   it("keeps the other worlds available for individual practice and deterministic replay testing", () => {
-    expect(CAMPAIGN_LEVELS.map(level => level.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5"]);
+    expect(CAMPAIGN_LEVELS.map(level => level.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
     for (const world of WORLDS.slice(1)) {
       const a = createSim(world);
       const b = createSim(world);

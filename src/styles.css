@@ -349,6 +349,57 @@
 /* Shared painter tokens: moonlit ruins, rose glass, moss, furnace and silver spires. */
 :root {
   --stage-outline: oklch(0.15 0.02 260);
+  /* Final boss "xdream_dark" painter tokens (read lazily by the canvas renderer). */
+  --dark-ink: oklch(0.12 0.02 290);
+  --dark-cloak: oklch(0.27 0.02 290);
+  --dark-cloakShade: oklch(0.19 0.02 290);
+  --dark-trim: oklch(0.55 0.2 305);
+  --dark-trimLight: oklch(0.72 0.17 310);
+  --dark-void: oklch(0.05 0.01 290);
+  --dark-eye: oklch(0.68 0.22 35);
+  --dark-pale: oklch(0.92 0.05 240);
+  --dark-deadly: oklch(0.45 0.2 330);
+  --dark-core: oklch(0.85 0.15 20);
+  --dark-shoot: oklch(0.88 0.17 95);
+  --dark-sky: oklch(0.2 0.07 280);
+  --dark-skyLow: oklch(0.3 0.09 290);
+  --dark-stone: oklch(0.33 0.05 275);
+  --dark-stoneLight: oklch(0.45 0.06 275);
+  --dark-stoneShade: oklch(0.22 0.04 275);
+  --dark-candle: oklch(0.78 0.16 65);
+  --dark-banner: oklch(0.35 0.13 320);
+  --dark-moon: oklch(0.85 0.04 290);
+  --dark-glass: oklch(0.42 0.15 300);
+  --dark-spike: oklch(0.6 0.03 270);
+  --dark-dungeon: oklch(0.17 0.03 215);
+  --dark-dungeonLow: oklch(0.26 0.04 200);
+  --dark-brick: oklch(0.3 0.03 215);
+  --dark-brickLight: oklch(0.4 0.035 210);
+  --dark-brickShade: oklch(0.14 0.025 220);
+  --dark-torch: oklch(0.78 0.17 60);
+  --dark-metal: oklch(0.66 0.03 230);
+  --dark-metalShade: oklch(0.4 0.03 235);
+  --dark-flame: oklch(0.7 0.21 40);
+  --dark-water: oklch(0.78 0.08 210);
+  --dark-clone: oklch(0.2 0.07 300);
+  /* Abyss (phase 3): black-red sky, basalt, lava yellow; the revealed body. */
+  --dark-abyss: oklch(0.1 0.03 20);
+  --dark-abyssLow: oklch(0.24 0.1 30);
+  --dark-crack: oklch(0.62 0.22 30);
+  --dark-basalt: oklch(0.2 0.015 30);
+  --dark-basaltLight: oklch(0.32 0.03 35);
+  --dark-basaltShade: oklch(0.11 0.01 30);
+  --dark-lava: oklch(0.66 0.22 40);
+  --dark-lavaLight: oklch(0.88 0.17 85);
+  --dark-body: oklch(0.15 0.02 300);
+  --dark-bodyShade: oklch(0.09 0.015 300);
+  --dark-sun: oklch(0.04 0.01 300);
+  --dark-crystal: oklch(0.82 0.12 200);
+  /* Endings: sunrise and green land. */
+  --dark-dawn: oklch(0.8 0.15 70);
+  --dark-dawnLight: oklch(0.94 0.1 95);
+  --dark-grass: oklch(0.62 0.16 145);
+  --dark-grassShade: oklch(0.46 0.12 150);
   --boss-ink: oklch(0.15 0.02 250);
   --boss-skin: oklch(0.69 0.09 55);
   --boss-skinLight: oklch(0.80 0.08 63);

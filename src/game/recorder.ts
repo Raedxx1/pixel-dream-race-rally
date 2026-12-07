@@ -1,7 +1,7 @@
 import { emptyLoadout } from "./cards";
 import { IN_MASK } from "./input";
 import type { Level } from "./level";
-import { chooseChest, createSim, hashState, step, type SimState } from "./sim";
+import { chooseChest, completeTransition, createSim, hashState, step, type SimState } from "./sim";
 
 /** Records one input mask per fixed step; run-length encoded for upload later. */
 export class InputRecorder {
@@ -52,6 +52,7 @@ export function replay(
       if (!choices) throw new Error("اختيار الصندوق ناقص");
       for (const index of choices) chooseChest(s, index);
     }
+    if (s.pendingTransition >= 0) completeTransition(level, s);
     step(level, s, f);
   }
   if (s.pendingChest >= 0 && !s.finished) {

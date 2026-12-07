@@ -65,3 +65,5 @@ use the editor.
 - Combat state stays in sim; painters only read it.
 - Aerial scenery uses renderer-owned elapsed time shared by dialogue and combat; pause freezes it, and reduced motion keeps gentle drift without flashes. This prevents simulation pauses or scene changes from freezing or jumping the background.
 - Keep aerial scenery positions fractional, building details locally anchored, and flags on the skyline loop with independent cloth waves; this avoids pixel-step judder and flickering details without altering replay rules.
+- xdream_dark: src/game/dark.ts; spec+ledger in docs/dark-boss/. It is the last CAMPAIGN_LEVELS entry (appended after the list is declared so earlier entries keep their chest-seed index) and has no chest.
+- Final-boss endings are cosmetic and device-local: the choice lives in bossCinematic scenes and progression.ts flags, never in sim, replay or run payloads; reward skins declare `requires` and stay out of BASE_SKINS.

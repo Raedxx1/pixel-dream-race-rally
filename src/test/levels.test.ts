@@ -22,7 +22,7 @@ function run(level: Level, frames: number[]) {
 
 describe("authored campaign structure", () => {
   it("keeps ids, order, metadata and distinct signatures", () => {
-    expect(CAMPAIGN_LEVELS.map(level => level.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5"]);
+    expect(CAMPAIGN_LEVELS.map(level => level.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
     expect(WORLDS.map(level => level.playStyle)).toEqual(["أطلال النبض", "ساحات القتال", "غابة وحبال", "مفاعل الحمم", "جزر الزنبرك"]);
     expect(WORLDS.map(level => level.difficulty)).toEqual([1, 2, 3, 4, 5]);
     expect(WORLDS.map(level => level.mechanics?.gates.filter(gate => gate.arenaId !== undefined).length)).toEqual([0, 5, 0, 0, 0]);

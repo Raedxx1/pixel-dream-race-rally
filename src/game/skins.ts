@@ -2,7 +2,7 @@
 // so they can be unit-tested and previewed anywhere. The renderer turns a Grid into a canvas.
 // Skins never touch the deterministic sim (hitbox and physics are identical for every skin).
 
-export type SkinId = "dream" | "batoot" | "dreambot" | "shawarma" | "mohammed" | "mizix" | "kemo";
+export type SkinId = "dream" | "batoot" | "dreambot" | "shawarma" | "mohammed" | "mizix" | "kemo" | "gold" | "shadow";
 export const POSE_STATES = ["idle", "run", "air", "dash", "attack", "crouch", "slide", "wallslide", "walljump", "jump", "doublejump", "fall", "land", "brake", "spring", "zipline", "charge", "finisher", "ranged"] as const;
 export type PoseState = typeof POSE_STATES[number];
 
@@ -123,27 +123,36 @@ function noise(x: number, y: number, ph: number): number {
 }
 
 // The original masked character keeps its dark hood, amber eyes and blue hoodie.
-function paintDream(g: Grid, { st, ph }: Pose) {
+interface DreamPalette { suit: string; suitHi: string; suitLo: string; hood: string; hoodHi: string; hoodLo: string; face: string; eye: string; eyeHi: string; eyeMid: string; boot: string; sole: string; trim: string }
+const DREAM_BLUE: DreamPalette = { suit: "#2f6bff", suitHi: "#6f9bff", suitLo: "#1d48c4", hood: "#15141e", hoodHi: "#393849", hoodLo: "#0d0c14", face: "#0b0b13", eye: "#ff8a1a", eyeHi: "#ffe196", eyeMid: "#ffb347", boot: "#0c173a", sole: "#9dbaff", trim: "#696780" };
+/** Good-ending reward: the same hero in warm gold with bright eyes. */
+const DREAM_GOLD: DreamPalette = { suit: "#f2b632", suitHi: "#ffe58a", suitLo: "#b9781a", hood: "#fff3c9", hoodHi: "#ffffff", hoodLo: "#e0b866", face: "#6b4a12", eye: "#ffffff", eyeHi: "#ffffff", eyeMid: "#fff3a8", boot: "#7a4c0c", sole: "#ffe58a", trim: "#ffd45c" };
+/** Bad-ending reward: near-black with a violet rim and burning eyes. */
+const DREAM_SHADOW: DreamPalette = { suit: "#1b1326", suitHi: "#7c3aed", suitLo: "#0b0812", hood: "#0e0b16", hoodHi: "#5b2fa8", hoodLo: "#050409", face: "#020203", eye: "#ff3b1f", eyeHi: "#ffb347", eyeMid: "#ff6a1a", boot: "#050409", sole: "#7c3aed", trim: "#a855f7" };
+const paintDream = (g: Grid, pose: Pose) => paintDreamWith(g, pose, DREAM_BLUE);
+const paintDreamGold = (g: Grid, pose: Pose) => paintDreamWith(g, pose, DREAM_GOLD);
+const paintDreamShadow = (g: Grid, pose: Pose) => paintDreamWith(g, pose, DREAM_SHADOW);
+function paintDreamWith(g: Grid, { st, ph }: Pose, C: DreamPalette) {
   const run = st === "run";
   const air = st === "air" || st === "dash";
   const bob = st === "idle" && ph % 2 === 1 ? 1 : 0;
   const stride = run ? [-2, 0, 2, 0][ph] ?? 0 : 0;
-  const blue = "#2f6bff";
-  const dark = "#15141e";
-  g.rect(7 + stride, air ? 20 : 21, 4, 2, "#0c173a");
-  g.rect(14 - stride, air ? 20 : 21, 4, 2, "#0c173a");
-  g.rect(7 + stride, 22, 4, 1, "#9dbaff");
-  g.rect(14 - stride, 22, 4, 1, "#9dbaff");
-  g.ellipse(12, 17 + bob, 8.2, 4.8, blue, "#6f9bff", "#1d48c4");
-  g.ellipse(12, 9.5 + bob, 9, 8.5, dark, "#393849", "#0d0c14");
-  g.ellipse(13, 10.5 + bob, 6.3, 5.8, "#0b0b13");
-  g.line(5, 6 + bob, 7, 3 + bob, "#696780");
-  g.set(8, 3 + bob, "#9895ac");
+  const blue = C.suit;
+  const dark = C.hood;
+  g.rect(7 + stride, air ? 20 : 21, 4, 2, C.boot);
+  g.rect(14 - stride, air ? 20 : 21, 4, 2, C.boot);
+  g.rect(7 + stride, 22, 4, 1, C.sole);
+  g.rect(14 - stride, 22, 4, 1, C.sole);
+  g.ellipse(12, 17 + bob, 8.2, 4.8, blue, C.suitHi, C.suitLo);
+  g.ellipse(12, 9.5 + bob, 9, 8.5, dark, C.hoodHi, C.hoodLo);
+  g.ellipse(13, 10.5 + bob, 6.3, 5.8, C.face);
+  g.line(5, 6 + bob, 7, 3 + bob, C.trim);
+  g.set(8, 3 + bob, C.trim);
   for (const x of [10, 15]) {
-    g.rect(x, 7 + bob, 3, 4, "#ff8a1a");
-    g.rect(x, 7 + bob, 3, 1, "#ffe196");
-    g.rect(x + 1, 8 + bob, 2, 2, "#ffb347");
-    if (st === "idle" && ph === 3) g.rect(x, 7 + bob, 3, 3, "#0b0b13");
+    g.rect(x, 7 + bob, 3, 4, C.eye);
+    g.rect(x, 7 + bob, 3, 1, C.eyeHi);
+    g.rect(x + 1, 8 + bob, 2, 2, C.eyeMid);
+    if (st === "idle" && ph === 3) g.rect(x, 7 + bob, 3, 3, C.face);
   }
   g.line(9, 12 + bob, 18, 12 + bob, "#ffffff");
   g.rect(11, 13 + bob, 6, 1, "#d9d9e6");
@@ -153,8 +162,8 @@ function paintDream(g: Grid, { st, ph }: Pose) {
   g.line(12, 18, 9, 20, "#ffffff");
   g.line(14, 18, 16, 18, "#dfe8ff");
   const handY = air ? 13 : run ? 17 + stride : 18;
-  g.ellipse(4, handY, 2, 2.5, blue, "#6f9bff", "#1d48c4");
-  g.ellipse(st === "attack" ? 21 : 20, st === "attack" ? 15 + ph % 2 : 34 - handY, 2, 2.5, blue, "#6f9bff", "#1d48c4");
+  g.ellipse(4, handY, 2, 2.5, blue, C.suitHi, C.suitLo);
+  g.ellipse(st === "attack" ? 21 : 20, st === "attack" ? 15 + ph % 2 : 34 - handY, 2, 2.5, blue, C.suitHi, C.suitLo);
 }
 
 // ───────────────────────── بطوط ─────────────────────────
@@ -553,6 +562,8 @@ export interface SkinDef {
   fx: SkinFx;
   /** Pure painter; legacy unpainted characters may use a renderer fallback. */
   paint?: (g: Grid, pose: Pose) => void;
+  /** Reward skins: the final-boss ending that unlocks them. Cosmetic only. */
+  requires?: "good" | "bad";
 }
 
 export const DEFAULT_SKIN: SkinId = "dream";
@@ -666,7 +677,43 @@ export const SKINS: readonly SkinDef[] = [
       accent: "#08b5e3",
     },
   },
+  {
+    id: "gold",
+    name: "اكس دريم الذهبي",
+    tag: "النهاية الطيبة",
+    outline: "#4a2c05",
+    paint: paintDreamGold,
+    requires: "good",
+    fx: {
+      dust: ["#fff3c9", "#ffd45c", "#f2b632"],
+      dash: ["#ffffff", "#ffe58a", "#f2b632"],
+      boom: ["#ffffff", "#ffe58a", "#f2b632", "#ff9d2e"],
+      die: ["#fff3c9", "#f2b632", "#b9781a"],
+      ghost: "#ffd45c",
+      accent: "#ffd45c",
+      ambient: { colors: ["#fff3c9", "#ffd45c"], every: 9 },
+    },
+  },
+  {
+    id: "shadow",
+    name: "اكس دريم الأسود",
+    tag: "نهاية الظل",
+    outline: "#000000",
+    paint: paintDreamShadow,
+    requires: "bad",
+    fx: {
+      dust: ["#3b2a5c", "#1b1326", "#7c3aed"],
+      dash: ["#a855f7", "#7c3aed", "#ff3b1f"],
+      boom: ["#ff3b1f", "#a855f7", "#1b1326", "#ffb347"],
+      die: ["#0e0b16", "#7c3aed", "#ff3b1f"],
+      ghost: "#7c3aed",
+      accent: "#a855f7",
+      ambient: { colors: ["#7c3aed", "#1b1326"], every: 9 },
+    },
+  },
 ];
+/** The cast without the two ending rewards: followers' characters shown as prisoners and in the credits. */
+export const BASE_SKINS: readonly SkinDef[] = SKINS.filter(skin => !skin.requires);
 
 export function isSkinId(v: unknown): v is SkinId {
   return typeof v === "string" && SKINS.some((s) => s.id === v);
@@ -686,7 +733,7 @@ function combatBody(id: SkinId, st: PoseState, ph: number): CombatBody {
   const breath = load && ph >= 4 ? ph % 2 : 0;
   const n = (value: number) => Math.round(value);
   // Masked fighter: cupped hands at the hip -> two-handed palm thrust.
-  if (id === "dream") return { lean: n((load ? -2 : 3) * effort), crouch: n(effort * 2) + breath,
+  if (id === "dream" || id === "gold" || id === "shadow") return { lean: n((load ? -2 : 3) * effort), crouch: n(effort * 2) + breath,
     back: load ? [n(10 - effort * 3), 18 + breath] : [n(9 + effort * 8), n(17 - effort * 2)],
     front: load ? [n(17 - effort * 4), 19 + breath] : [n(17 + effort * 5), n(17 - effort * 3)] };
   // Duck: deep squat, wings tucked -> sweeping wing flick.
@@ -722,7 +769,8 @@ export function paintSkin(def: SkinDef, pose: Pose): Grid | null {
   const ph = ((pose.ph % 8) + 8) % 8;
   const st = pose.st;
   const airborne = ["wallslide", "walljump", "jump", "doublejump", "fall", "spring", "zipline"].includes(st);
-  const style = SKINS.findIndex(skin => skin.id === def.id);
+  // The reward skins move exactly like the original hero.
+  const style = def.requires ? 0 : SKINS.findIndex(skin => skin.id === def.id);
   const punch = [-2, -1, 2, 3, 2, 1, 0, 0][ph] ?? 0;
   const combat = st === "charge" || st === "finisher" || st === "ranged" ? combatBody(def.id, st, ph) : null;
   const low = st === "slide" || st === "crouch" || st === "land";

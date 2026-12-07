@@ -2,11 +2,13 @@ import { emptyLoadout, normalizeLoadout, type Loadout } from "./cards";
 import { IN_MASK } from "./input";
 import { CAMPAIGN_LEVELS, type Level } from "./level";
 import { decodeRLE } from "./recorder";
-import { chooseChest, createSim, hashState, step, type SimState } from "./sim";
+import { chooseChest, completeTransition, createSim, hashState, step, type SimState } from "./sim";
 
 export const MAX_LEVEL_FRAMES = 36_000; // ten minutes per world
+/** The three-phase final boss gets twenty minutes: retries restart a phase, not the fight. */
+export const MAX_FINALE_FRAMES = 72_000;
 export const MAX_RLE_VALUES = 200_000;
-export const GAME_VERSION = "15";
+export const GAME_VERSION = "18";
 
 export function assertCurrentGameVersion(version: string) {
   if (version !== GAME_VERSION) throw new Error("تغيّرت قواعد اللعبة؛ حدّث الصفحة وابدأ جولة جديدة");
@@ -35,7 +37,7 @@ export interface VerifiedRun {
   segments: VerifiedSegment[];
 }
 
-export function decodeCheckedRle(rle: number[]): number[] {
+export function decodeCheckedRle(rle: number[], maxFrames = MAX_LEVEL_FRAMES): number[] {
   if (
     !Array.isArray(rle) ||
     rle.length === 0 ||
@@ -55,7 +57,7 @@ export function decodeCheckedRle(rle: number[]): number[] {
       throw new Error("سجل الإدخال غير صالح");
     }
     length += count;
-    if (length > MAX_LEVEL_FRAMES) throw new Error("مدة المرحلة تجاوزت الحد المسموح");
+    if (length > maxFrames) throw new Error("مدة المرحلة تجاوزت الحد المسموح");
   }
   return decodeRLE(rle);
 }
@@ -76,7 +78,7 @@ export function verifySegment(
 ): VerifiedSegment {
   if (payload.levelId !== level.id) throw new Error("ترتيب مراحل السبيد رن غير صحيح");
   if (!Array.isArray(payload.picks) || !Array.isArray(payload.exitPick)) throw new Error("اختيارات البطاقات غير صالحة");
-  const frames = decodeCheckedRle(payload.inputRle);
+  const frames = decodeCheckedRle(payload.inputRle, level.finale ? MAX_FINALE_FRAMES : MAX_LEVEL_FRAMES);
   const finalState = createSim(level, initialLoadout);
   let pickCursor = 0;
   for (const input of frames) {
@@ -84,6 +86,8 @@ export function verifySegment(
       if (finalState.finished) throw new Error("صندوق النهاية يجب أن يكون بعد نهاية السجل");
       applyPickGroup(finalState, payload.picks[pickCursor++]);
     }
+    // Finale transitions take no input and no picks.
+    if (finalState.pendingTransition >= 0) completeTransition(level, finalState);
     step(level, finalState, input);
   }
   if (finalState.pendingChest >= 0 && !finalState.finished) {
@@ -115,7 +119,7 @@ export function verifySegment(
 
 /** Replays every official entry and carries only verified card picks into the next one. */
 export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
-  if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس ومواجهتي أبوخشم وسولاتري");
+  if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس والمواجهات الثلاث: أبوخشم وسولاتري واكس دريم الأسود");
   const segments: VerifiedSegment[] = [];
   let loadout = normalizeLoadout();
   for (let index = 0; index < payloads.length; index++) {

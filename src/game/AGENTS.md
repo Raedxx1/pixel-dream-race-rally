@@ -1,0 +1,2 @@
+- Final boss presentation (scale, motion, aura, ambience, flight wings, per-move flourishes) lives in src/game/darkFx.ts; drawing only, wings are per-pixel rasterised sprites cached per flap pose with easing held in renderer state, so hit boxes and replays stay unchanged.
+- Final boss attack art (ravens, feathers, spirits, bats, spires, chains, cages, fire, meteors, beam, mirror, Black Sun) and wind cloth live in src/game/darkMinions.ts; drawing only, hit radii stay in dark.ts.

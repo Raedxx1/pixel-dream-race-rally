@@ -16,7 +16,7 @@ import {
   type SolatriExpr,
 } from "./airArt";
 import { drawAirScenery } from "./airScenery";
-import { cinematicLine, CINEMATIC_LINE_COUNT, type BossCinematic } from "./bossCinematic";
+import { cinematicLine, cinematicLineCount, type BossCinematic } from "./bossCinematic";
 import { AR } from "./strings.ar";
 import type { SimState } from "./sim";
 import type { SkinId } from "./skins";
@@ -298,6 +298,11 @@ export function drawSolatriCinematic(
 ): void {
   const frame = Math.floor(scene.elapsed * 60 / 1000);
   drawAirScenery(ctx, w, h, sceneryFrame, scene.kind === "defeat" ? "p3" : "p1", false, reducedMotion);
+  if (scene.kind === "defeat" && scene.lineIndex === 4) {
+    // Teaser line: the sky darkens as the black shadow appears.
+    ctx.fillStyle = "rgba(12, 6, 24, 0.45)";
+    ctx.fillRect(0, 0, w, h);
+  }
 
   let planeX = 110;
   let planeY = 118;
@@ -457,7 +462,7 @@ export function drawSolatriCinematic(
   ctx.font = "11px sans-serif";
   ctx.fillText(line.text, textRight, h - 42, w - 116);
 
-  const total = CINEMATIC_LINE_COUNT[scene.bossId ?? "solatri"][scene.kind];
+  const total = cinematicLineCount(scene.bossId ?? "solatri", scene.kind);
   ctx.fillStyle = "#94a3b8";
   ctx.font = "9px sans-serif";
   ctx.textAlign = "left";
