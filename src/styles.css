@@ -528,7 +528,7 @@
 .chest-lid { top: 2px; height: 25px; border-radius: 8px 8px 0 0; transform-origin: left bottom; animation: chest-lid-open .25s .5s both; }
 .chest-drop i { position: absolute; left: 34px; top: 26px; width: 4px; height: 4px; background: var(--rarity-legendary); transform: rotate(calc(var(--spark) * 36deg)) translateX(12px); animation: chest-spark .35s calc(.45s + var(--spark) * 12ms) both; }
 .chest-cards { position: relative; z-index: 3; display: flex; gap: 12px; width: 100%; max-width: 1060px; align-items: center; justify-content: center; perspective: 1000px; }
-.chest-card { --rarity: var(--rarity-common); position: relative; flex: 0 0 174px; width: 174px; height: 226px; padding: 0; border: 0; border-radius: 12px; color: var(--foreground); background: transparent; transform-style: preserve-3d; cursor: pointer; opacity: 1; transition: transform .14s, filter .14s; animation: chest-card-arrive .42s calc(var(--card-order) * 65ms) both; }
+.chest-card { --rarity: var(--rarity-common); position: relative; flex: 0 0 174px; width: 174px; height: 280px; padding: 0; border: 0; border-radius: 12px; color: var(--foreground); background: transparent; transform-style: preserve-3d; cursor: pointer; opacity: 1; transition: transform .14s, filter .14s; animation: chest-card-arrive .42s calc(var(--card-order) * 65ms) both; }
 .chest-card[data-rarity="rare"] { --rarity: var(--rarity-rare); }
 .chest-card[data-rarity="epic"] { --rarity: var(--rarity-epic); }
 .chest-card[data-rarity="legendary"] { --rarity: var(--rarity-legendary); }
@@ -551,6 +551,7 @@
 .chest-card.is-selected { animation: chest-card-pick .16s both; }
 .chest-card__shards { position: absolute; inset: 50%; pointer-events: none; }
 .chest-card__shards i { position: absolute; width: 7px; height: 7px; background: var(--rarity); transform: rotate(calc(var(--shard) * 30deg)) translateX(8px); animation: chest-shard .18s both; }
+.chest-odds { max-width: 650px; padding-inline: 10px; font-size: 10px; color: var(--muted-foreground); }
 .chest-help { position: relative; z-index: 2; margin: 0; color: var(--muted-foreground); font-size: 10px; font-weight: 800; }
 @keyframes chest-drop { from { transform: translateY(-240px); } 75% { transform: translateY(8px); } to { transform: translateY(0); } }
 @keyframes chest-shake { 50% { transform: translateX(5px) rotate(3deg); } }
@@ -566,7 +567,7 @@
   .chest-overlay { justify-content: center; gap: 6px; padding: 8px 0; }
   .chest-heading h2 { font-size: 20px; }
   .chest-cards { justify-content: flex-start; gap: 10px; overflow-x: auto; padding: 12px calc(50vw - 69px) 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .chest-card { flex-basis: 138px; width: 138px; height: 196px; scroll-snap-align: center; }
+  .chest-card { flex-basis: 138px; width: 138px; height: 260px; scroll-snap-align: center; }
   .chest-card__front { padding: 6px; gap: 2px; }
   .chest-card__icon { width: 48px; height: 48px; margin: 3px; padding: 6px; }
   .chest-card__front strong { font-size: 15px; }

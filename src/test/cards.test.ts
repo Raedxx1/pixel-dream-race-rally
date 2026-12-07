@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { CARD_DEFS, CARD_SEASON_SEED, addCard, cardIndex, cardStats, cardValueText, emptyLoadout, rollOffer } from "../game/cards";
+import { CARD_DEFS, CARD_SEASON_SEED, cardSeedForRun, lootWeights, addCard, cardIndex, cardStats, cardValueText, emptyLoadout, rollOffer } from "../game/cards";
 import { KHASHMRITA_TRIAL, WORLDS, type Level } from "../game/level";
 import { chooseChest, createSim, EV_EARTHQUAKE, EV_SHIELD_ABSORB, hashState, step, SUB, type Enemy } from "../game/sim";
-import { IN_ATTACK, IN_DASH, IN_DOWN } from "../game/input";
+import { IN_ATTACK, IN_DASH, IN_DOWN, IN_RIGHT } from "../game/input";
+
+import { encodeRLE, verifyReplay } from "../game/recorder";
+import { verifySegment } from "../game/run";
 
 const flat: Level = {
   id: "cards-test", name: "اختبار البطاقات", theme: "desert", width: 30, height: 8,
@@ -21,20 +24,100 @@ function enemyAt(x: number, y: number): Enemy {
 }
 
 describe("official roguelike cards", () => {
-  it("gives Solatri five unique higher-tier cards: both legendaries and three epics", () => {
-    const offer = rollOffer(CARD_SEASON_SEED, 5, 1, 5, emptyLoadout(), "solatri");
-    expect(offer).toEqual(rollOffer(CARD_SEASON_SEED, 5, 1, 5, emptyLoadout(), "solatri"));
-    expect(new Set(offer).size).toBe(5);
-    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "legendary")).toHaveLength(2);
-    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "epic")).toHaveLength(3);
+  it("randomizes Solatri tiers instead of guaranteeing the same legendary set", () => {
+    const offers = Array.from({ length: 100 }, (_, seed) => rollOffer(seed, 5, 1, 5, emptyLoadout(), "solatri"));
+    expect(new Set(offers.map(offer => offer.join(","))).size).toBeGreaterThan(90);
+    expect(offers.every(offer => new Set(offer).size === 5)).toBe(true);
+    expect(offers.some(offer => offer.every(index => CARD_DEFS[index]?.rarity !== "legendary"))).toBe(true);
+    expect(offers.some(offer => offer.some(index => CARD_DEFS[index]?.rarity === "legendary"))).toBe(true);
   });
 
-  it("uses the highest remaining Solatri cards when higher-tier cards are maxed", () => {
+  it("renormalizes available boss tiers when legendary cards are maxed", () => {
     const loadout = CARD_DEFS.map(card => card.rarity === "legendary" ? 2 : 0);
     const offer = rollOffer(CARD_SEASON_SEED, 5, 1, 5, loadout, "solatri");
-    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "epic")).toHaveLength(4);
-    expect(offer.filter(index => CARD_DEFS[index]?.rarity === "rare")).toHaveLength(1);
+    expect(offer).toHaveLength(5);
+    expect(offer.every(index => ["rare", "epic"].includes(CARD_DEFS[index]?.rarity ?? ""))).toBe(true);
     expect(offer.every(index => (loadout[index] ?? 0) < 2)).toBe(true);
+  });
+
+  it("raises good-luck odds with every world and the stronger boss", () => {
+    const positions = [0, 1, 3, 4, 6];
+    let priorGood = 0;
+    let priorLegendary = 0;
+    for (const position of positions) {
+      const weights = lootWeights(position);
+      expect(weights.reduce((a, b) => a + b, 0)).toBe(1000);
+      const good = (weights[2] ?? 0) + (weights[3] ?? 0);
+      expect(good).toBeGreaterThan(priorGood);
+      expect(weights[3]).toBeGreaterThan(priorLegendary);
+      priorGood = good; priorLegendary = weights[3] ?? 0;
+    }
+    expect(lootWeights(2, true)).toEqual([0, 400, 450, 150]);
+    expect(lootWeights(5, "solatri")).toEqual([0, 200, 500, 300]);
+  });
+
+  it("draws cards according to the stated rarity odds", () => {
+    for (const [position, boss] of [[0, false], [6, false], [2, true], [5, "solatri"]] as const) {
+      const counts = [0, 0, 0, 0];
+      const rarities = ["common", "rare", "epic", "legendary"];
+      const samples = 5000;
+      for (let seed = 0; seed < samples; seed++) {
+        const index = rollOffer(seed, position, 1, 1, emptyLoadout(), boss)[0]!;
+        const tier = rarities.indexOf(CARD_DEFS[index]!.rarity);
+        counts[tier] = (counts[tier] ?? 0) + 1;
+      }
+      lootWeights(position, boss).forEach((weight, index) => {
+        expect(Math.abs((counts[index] ?? 0) / samples - weight / 1000)).toBeLessThan(0.025);
+      });
+    }
+  });
+
+  it.each([
+    ["fleet_step", { runPct: 3, attackCooldown: 23 }],
+    ["quick_hands", { attackCooldown: 22, reachPx: 46 }],
+    ["burst_fan", { halfWidthPx: 12, reachPx: 47 }],
+    ["duelist", { attackCooldown: 23, halfWidthPx: 12 }],
+    ["wind_runner", { runPct: 8, dashFrames: 11 }],
+    ["long_lance", { reachPx: 54, halfWidthPx: 12 }],
+    ["guard_runner", { shieldCapacity: 1, runPct: 4 }],
+    ["bounty_hunter", { killBoostPct: 6, reachPx: 48 }],
+    ["dash_duelist", { dashFrames: 11, attackCooldown: 21 }],
+    ["storm_hunter", { electricDash: true, killBoostPct: 6 }],
+    ["rescue_guard", { fallSave: true, shieldCapacity: 1 }],
+    ["combo_master", { chain: true, reachPx: 52 }],
+    ["thunder_fist", { attackCooldown: 19, halfWidthPx: 14 }],
+    ["siege_breaker", { reachPx: 60, shieldCapacity: 1 }],
+    ["storm_king", { electricDash: true, runPct: 12, dashFrames: 12 }],
+    ["phoenix", { fallSave: true, bossBarrier: true, shieldCapacity: 1 }],
+    ["titan", { earthquake: true, reachPx: 56, halfWidthPx: 14 }],
+    ["dream_core", { chain: true, runPct: 10, killBoostPct: 7 }],
+  ] as const)("applies every feature of new card %s", (id, expected) => {
+    expect(cardStats(withCard(id))).toMatchObject(expected);
+  });
+
+  it("combines new and old cards with shared stacking and caps", () => {
+    let loadout = withCard("guard_runner", 2);
+    loadout = addCard(loadout, cardIndex("lightness"));
+    expect(cardStats(loadout)).toMatchObject({ runPct: 12, shieldCapacity: 1 });
+    const maxed = CARD_DEFS.map(() => 2);
+    expect(cardStats(maxed)).toMatchObject({ runPct: 35, dashFrames: 12, shieldCapacity: 3, attackCooldown: 4 });
+  });
+
+  it("replays a seeded completed stage and rejects a different run's seed", () => {
+    const level = { ...flat, id: "w1" };
+    const seed = cardSeedForRun("00000000-0000-4000-8000-000000000001");
+    const otherSeed = cardSeedForRun("00000000-0000-4000-8000-000000000002");
+    expect(seed).not.toBe(otherSeed);
+    const state = createSim(level, emptyLoadout(), seed);
+    const frames: number[] = [];
+    for (let i = 0; i < 1000 && !state.finished; i++) { step(level, state, IN_RIGHT); frames.push(IN_RIGHT); }
+    expect(state.finished).toBe(true);
+    expect(state.pendingChest).toBe(1);
+    chooseChest(state, 0);
+    const payload = { levelId: level.id, inputRle: encodeRLE(frames), finalHash: hashState(state), picks: [], exitPick: [0] };
+    expect(verifySegment(level, payload, 0, emptyLoadout(), seed).loadout).toEqual(state.loadout);
+    expect(verifyReplay(level, frames, hashState(state), emptyLoadout(), [], [0], seed)).toBe(true);
+    expect(() => verifySegment(level, payload, 0, emptyLoadout(), otherSeed)).toThrow("الإعادة لا تطابق");
   });
   it("uses a stable seed, unique offers and exact rarity tables", () => {
     const a = rollOffer(CARD_SEASON_SEED, 1, 0, 3, emptyLoadout());

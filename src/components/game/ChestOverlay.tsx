@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { CARD_DEFS, cardValueText, type CardRarity } from "@/game/cards";
+import { CARD_DEFS, lootWeights, cardValueText, type CardRarity } from "@/game/cards";
 import { audio } from "@/game/audio";
 
 const RARITY_LABEL: Record<CardRarity, string> = { common: "شائع", rare: "نادر", epic: "ملحمي", legendary: "أسطوري" };
@@ -22,10 +22,18 @@ export function CardIcon({ id }: { id: string }) {
     earthquake: "M10 2h4v9h4l-6 6-6-6h4zM2 19h5v3H2zm7 1h6v2H9zm8-1h5v3h-5z",
     boss_barrier: "M12 2l9 4v6c0 5-4 8-9 10-5-2-9-5-9-10V6zm0 5L7 12l3 2-2 4 5-5 2 3 2-5-4-2z",
   };
-  return <svg className="chest-card__icon" viewBox="0 0 24 24" aria-hidden="true" shapeRendering="crispEdges"><path d={paths[id] ?? paths["lightness"]} fill="currentColor" /></svg>;
+  const aliases: Record<string, string> = {
+    fleet_step: "lightness", quick_hands: "fast_strike", burst_fan: "wide_burst", duelist: "fast_strike",
+    wind_runner: "extended_dash", long_lance: "large_reach", guard_runner: "energy_shield",
+    bounty_hunter: "hunter", dash_duelist: "extended_dash", storm_hunter: "electric_dash",
+    rescue_guard: "fall_save", combo_master: "chain", thunder_fist: "fast_strike", siege_breaker: "large_reach",
+    storm_king: "electric_dash", phoenix: "fall_save", titan: "earthquake", dream_core: "chain",
+  };
+  return <svg className="chest-card__icon" viewBox="0 0 24 24" aria-hidden="true" shapeRendering="crispEdges"><path d={paths[id] ?? paths[aliases[id] ?? "lightness"]} fill="currentColor" /></svg>;
 }
 
 interface ChestOverlayProps {
+  levelIndex?: number;
   offer: number[];
   picks: number[];
   loadout: number[];
@@ -34,7 +42,7 @@ interface ChestOverlayProps {
   onPick: (index: number) => void;
 }
 
-export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossName = "خشمريتا", onPick }: ChestOverlayProps) {
+export function ChestOverlay({ levelIndex = 0, offer, picks, loadout: liveLoadout, boss, bossName = "خشمريتا", onPick }: ChestOverlayProps) {
   // Show "before → after" against the loadout at chest open, so a second boss pick never re-rolls numbers of a claimed card.
   const [loadout] = useState(() => [...liveLoadout]);
   const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -45,6 +53,7 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossNam
   const selectingRef = useRef(false);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const timers = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const weights = lootWeights(levelIndex, boss ? (bossName === "سولاتري" ? "solatri" : true) : false);
   const needed = Math.min(boss ? 2 : 1, offer.length);
 
   const reveal = useCallback(() => {
@@ -129,12 +138,15 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossNam
         <span className="chest-timer">المؤقت متوقف</span>
         <h2 id="chest-title">{boss ? `غنيمة ${bossName}` : "صندوق الطاقة"}</h2>
         <p>{boss && needed === 2 ? `اختر بطاقتين · ${picks.length}/${needed}` : "اختر بطاقة واحدة"}</p>
+        <p className="chest-odds">حظ جديد كل جولة · فرص الرتب لكل سحبة قبل استبعاد البطاقات المكتملة</p>
+        <p className="chest-odds">{(["common", "rare", "epic", "legendary"] as const).map((rarity, index) => `${RARITY_LABEL[rarity]} ${(weights[index] ?? 0) / 10}%`).join(" · ")}</p>
       </div>
       {!revealed && <button type="button" className="chest-skip" onClick={reveal}>تخطي الأنيميشن ←</button>}
       <div className="chest-cards" role="list" aria-label="البطاقات المعروضة">
         {offer.map((cardIndex, index) => {
           const card = CARD_DEFS[cardIndex]!;
           const claimed = picks.includes(index);
+          const description = cardValueText(cardIndex, claimed ? loadout : liveLoadout);
           return (
             <button
               key={`${card.id}-${index}`}
@@ -146,7 +158,7 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossNam
               style={{ "--card-order": index } as CSSProperties}
               disabled={!revealed || claimed || selected !== null}
               onClick={() => pick(index)}
-              aria-label={`${index + 1}. ${card.name}، ${RARITY_LABEL[card.rarity]}، ${cardValueText(cardIndex, loadout)}`}
+              aria-label={`${index + 1}. ${card.name}، ${RARITY_LABEL[card.rarity]}، ${description}`}
             >
               <span className="chest-card__back" aria-hidden="true">◆</span>
               <span className="chest-card__front">
@@ -154,7 +166,7 @@ export function ChestOverlay({ offer, picks, loadout: liveLoadout, boss, bossNam
                 <span className="chest-card__rarity">{RARITY_LABEL[card.rarity]} · {"★".repeat(RARITY_STARS[card.rarity])}</span>
                 <CardIcon id={card.id} />
                 <strong>{card.name}</strong>
-                <span className="chest-card__value">{cardValueText(cardIndex, loadout)}</span>
+                <span className="chest-card__value">{description}</span>
                 <span className="chest-card__stack">التكديس {Math.min(card.maxStacks, (loadout[cardIndex] ?? 0) + 1)}/{card.maxStacks}</span>
                 {claimed && <span className="chest-card__claimed">تم الاختيار ✓</span>}
                 {selected === index && <span className="chest-card__shards" aria-hidden="true">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ "--shard": i } as CSSProperties} />)}</span>}

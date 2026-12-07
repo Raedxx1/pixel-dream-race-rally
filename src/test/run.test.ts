@@ -29,7 +29,8 @@ describe("official run verification", () => {
   it("rejects version 15 recordings: the campaign now ends with the final boss", () => {
     expect(() => assertCurrentGameVersion("14")).toThrow("تغيّرت قواعد اللعبة");
     expect(() => assertCurrentGameVersion("16")).toThrow("تغيّرت قواعد اللعبة");
-    expect(() => assertCurrentGameVersion("18")).not.toThrow();
+    expect(() => assertCurrentGameVersion("18")).toThrow();
+    expect(() => assertCurrentGameVersion("19")).not.toThrow();
   });
   it("derives the segment time and deaths from the replay, not client claims", () => {
     const frames = [0];

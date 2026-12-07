@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { Database } from "@/integrations/supabase/types";
 import { GAME_VERSION, assertCurrentGameVersion, verifySpeedrun } from "@/game/run";
+import { cardSeedForRun } from "@/game/cards";
 import { CAMPAIGN_LEVELS } from "@/game/level";
 
 const PAGE_SIZE = 50;
@@ -96,7 +97,7 @@ export const submitSpeedrun = createServerFn({ method: "POST" })
     if (!data.videoPath.startsWith(expectedPrefix) || !/\.(webm|mp4)$/.test(data.videoPath)) {
       throw new Error("مسار الفيديو غير صالح");
     }
-    const verified = verifySpeedrun(data.segments);
+    const verified = verifySpeedrun(data.segments, cardSeedForRun(run.id));
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const folder = `${context.userId}/${data.runId}`;
     const fileName = data.videoPath.slice(folder.length + 1);

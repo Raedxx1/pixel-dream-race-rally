@@ -99,6 +99,6 @@ describe("Khashmrita boss encounter", () => {
     expect(EV_PHASE & EV_BOSS_DEFEAT).toBe(0);
   });
   it("rejects recordings from the previous boss-free rules", () => {
-    expect(GAME_VERSION).toBe("18"); expect(() => assertCurrentGameVersion("13")).toThrow("تغيّرت قواعد اللعبة");
+    expect(GAME_VERSION).toBe("19"); expect(() => assertCurrentGameVersion("13")).toThrow("تغيّرت قواعد اللعبة");
   });
 });

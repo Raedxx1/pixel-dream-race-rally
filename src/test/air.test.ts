@@ -36,7 +36,7 @@ describe("Solatri aerial boss fight", () => {
   it("places Solatri after world 4 in both speedrun and practice", () => {
     expect(CAMPAIGN_LEVELS.map(l => l.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
     expect(PRACTICE_LEVELS.map(l => l.id)).toContain("solatri");
-    expect(GAME_VERSION).toBe("18");
+    expect(GAME_VERSION).toBe("19");
   });
 
   it("has a cosmetic plane theme for every playable skin", () => {

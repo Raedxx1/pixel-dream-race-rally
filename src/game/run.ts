@@ -1,4 +1,4 @@
-import { emptyLoadout, normalizeLoadout, type Loadout } from "./cards";
+import { CARD_SEASON_SEED, emptyLoadout, normalizeLoadout, type Loadout } from "./cards";
 import { IN_MASK } from "./input";
 import { CAMPAIGN_LEVELS, type Level } from "./level";
 import { decodeRLE } from "./recorder";
@@ -8,7 +8,7 @@ export const MAX_LEVEL_FRAMES = 36_000; // ten minutes per world
 /** The three-phase final boss gets twenty minutes: retries restart a phase, not the fight. */
 export const MAX_FINALE_FRAMES = 72_000;
 export const MAX_RLE_VALUES = 200_000;
-export const GAME_VERSION = "18";
+export const GAME_VERSION = "19";
 
 export function assertCurrentGameVersion(version: string) {
   if (version !== GAME_VERSION) throw new Error("تغيّرت قواعد اللعبة؛ حدّث الصفحة وابدأ جولة جديدة");
@@ -75,11 +75,12 @@ export function verifySegment(
   payload: SegmentPayload,
   levelIndex: number,
   initialLoadout: readonly number[] = emptyLoadout(),
+  lootSeed = CARD_SEASON_SEED,
 ): VerifiedSegment {
   if (payload.levelId !== level.id) throw new Error("ترتيب مراحل السبيد رن غير صحيح");
   if (!Array.isArray(payload.picks) || !Array.isArray(payload.exitPick)) throw new Error("اختيارات البطاقات غير صالحة");
   const frames = decodeCheckedRle(payload.inputRle, level.finale ? MAX_FINALE_FRAMES : MAX_LEVEL_FRAMES);
-  const finalState = createSim(level, initialLoadout);
+  const finalState = createSim(level, initialLoadout, lootSeed);
   let pickCursor = 0;
   for (const input of frames) {
     if (finalState.pendingChest >= 0) {
@@ -118,7 +119,7 @@ export function verifySegment(
 }
 
 /** Replays every official entry and carries only verified card picks into the next one. */
-export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
+export function verifySpeedrun(payloads: SegmentPayload[], lootSeed = CARD_SEASON_SEED): VerifiedRun {
   if (payloads.length !== CAMPAIGN_LEVELS.length) throw new Error("السبيد رن يجب أن يحتوي المراحل الخمس والمواجهات الثلاث: أبوخشم وسولاتري واكس دريم الأسود");
   const segments: VerifiedSegment[] = [];
   let loadout = normalizeLoadout();
@@ -126,7 +127,7 @@ export function verifySpeedrun(payloads: SegmentPayload[]): VerifiedRun {
     const payload = payloads[index];
     const level = CAMPAIGN_LEVELS[index];
     if (!payload || !level) throw new Error("المرحلة غير موجودة");
-    const segment = verifySegment(level, payload, index, loadout);
+    const segment = verifySegment(level, payload, index, loadout, lootSeed);
     segments.push(segment);
     loadout = segment.loadout;
   }

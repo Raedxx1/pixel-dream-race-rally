@@ -461,7 +461,7 @@ describe("final boss xdream_dark — phase 3, the reveal and the Abyss", () => {
 describe("final boss xdream_dark — endings and campaign integration", () => {
   it("is the eighth official entry, with no chest, and old recordings are rejected by version", () => {
     expect(CAMPAIGN_LEVELS.map(l => l.id)).toEqual(["w1", "w2", "khashmrita", "w3", "w4", "solatri", "w5", "xdream_dark"]);
-    expect(GAME_VERSION).toBe("18");
+    expect(GAME_VERSION).toBe("19");
     const { s, inputs, frames } = botRun("full");
     expect(s.finished).toBe(true); expect(s.finishFrame).toBe(frames); expect(s.pendingChest).toBe(-1);
     const payload = { levelId: "xdream_dark", inputRle: encodeRLE(inputs), finalHash: hashState(s), picks: [], exitPick: [] };

@@ -28,3 +28,8 @@
 - [x] Many boss animations: flying, idle, attacks; dark aura
 - [ ] Replace every remaining geometric X Dream Dark attack with detailed animated art, in phase order, without changing collisions or replay rules
 - [ ] Inspect an ordered sheet of every phase 1/2/3 attack and Black Sun, then run final-boss regression tests and check the build
+
+## Card-system update
+- [ ] Display actual card upgrades in percentages and expand the card pool
+- [ ] Randomize each session safely for replay verification and scale rarity odds with difficulty
+- [ ] Test card effects, reward probabilities, replay verification and the visible chest

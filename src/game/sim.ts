@@ -189,6 +189,7 @@ export interface SimState {
   dark: DarkState | null;
   air: AirState | null;
   loadout: Loadout;
+  lootSeed: number;
   shields: number;
   invuln: number;
   claimedChestMask: number;
@@ -367,7 +368,7 @@ function spawnEnemies(level: Level): Enemy[] {
   return enemies;
 }
 
-export function createSim(level: Level, loadout: readonly number[] = emptyLoadout()): SimState {
+export function createSim(level: Level, loadout: readonly number[] = emptyLoadout(), lootSeed = CARD_SEASON_SEED): SimState {
   const cards = normalizeLoadout(loadout);
   const stats = cardStats(cards);
   const start = spawnPlayer(level.startX, level.startY);
@@ -403,6 +404,7 @@ export function createSim(level: Level, loadout: readonly number[] = emptyLoadou
     dark: level.finale ? createDark(level.finale) : null,
     air: level.aerial ? createAirState(stats.fallSave) : null,
     loadout: cards,
+    lootSeed: lootSeed >>> 0,
     shields: stats.shieldCapacity,
     invuln: 0,
     claimedChestMask: 0,
@@ -943,7 +945,7 @@ function openChest(level: Level, s: SimState, chestId: number) {
   const levelIndex = Math.max(0, CAMPAIGN_LEVELS.findIndex(entry => entry.id === level.id));
   const bossReward = level.id === "khashmrita" || level.id === "solatri";
   const count = bossReward ? 5 : 3;
-  const offer = rollOffer(CARD_SEASON_SEED, levelIndex, chestId, count, s.loadout, level.id === "solatri" ? "solatri" : bossReward);
+  const offer = rollOffer(s.lootSeed, levelIndex, chestId, count, s.loadout, level.id === "solatri" ? "solatri" : bossReward);
   s.claimedChestMask |= 1 << chestId;
   s.chestX = Math.floor(s.player.x / SUB) + 5;
   s.chestY = Math.floor(s.player.y / SUB) + PH;
@@ -1347,7 +1349,7 @@ export function hashState(s: SimState): string {
   const enemies = s.enemies.map((e) => `${e.kind}:${e.state}:${e.x}:${e.y}:${e.facing}:${e.timer}:${e.cooldown}:${e.aimX}:${e.aimY}:${e.hp ?? (e.kind === "brute" ? 2 : 1)}:${e.hurt ?? 0}`).join(";");
   const shots = s.shots.map((shot) => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}`).join(";");
   const playerShots = s.playerShots.map(shot => `${shot.x}:${shot.y}:${shot.vx}:${shot.vy}:${shot.life}:${Number(shot.charged)}:${shot.hitEnemies.join(".")}`).join(";");
-  const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.platform, s.phaseMask, s.loadout.join("."), s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
+  const hash = [p.charge, p.finisherCooldown, p.recoil, p.rangedTimer, p.rangedCooldown, playerShots, s.frame, p.x, p.y, p.vx, p.vy, p.facing, p.attackTimer, p.attackCooldown, p.attackHit ? 1 : 0, p.attackDirX, p.attackDirY, s.deadTimer, s.deaths, s.kills, s.boost, enemies, shots, s.finished ? 1 : 0, s.finishFrame, s.checkpointTile, s.switchMask, s.checkpointSwitchMask, s.combatMask, s.checkpointCombatMask, s.zipline, s.zipProgress, s.zipCooldown, s.platform, s.phaseMask, s.loadout.join("."), s.lootSeed, s.shields, s.invuln, s.claimedChestMask, s.lastSafeX, s.lastSafeY, s.pendingChest, s.pendingOffer.join("."), s.pendingPicks.join("."), s.chestX, s.chestY, s.fallSaveReady ? 1 : 0, s.quakeArmed ? 1 : 0, s.bossHits].join(",");
   const withBoss = (s.boss ? `${hash},${hashBoss(s.boss)}` : hash) + (s.dark ? `,${hashDark(s.dark)},${s.pendingTransition}` : "");
   return s.air ? `${withBoss},${hashAir(s.air)}` : withBoss;
 }

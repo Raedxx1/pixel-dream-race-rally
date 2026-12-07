@@ -60,7 +60,7 @@ import { SkinPreview } from "./SkinPreview";
 import { MobileControls } from "./MobileControls";
 import { TouchSettings } from "./TouchSettings";
 import { ChestOverlay, CardIcon } from "./ChestOverlay";
-import { CARD_DEFS, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
+import { CARD_DEFS, CARD_SEASON_SEED, cardSeedForRun, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
 import { ENDING_FLAGS_KEY, NO_ENDINGS, endingUnlocked, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
 import { TouchInputs, DEFAULT_TOUCH, loadTouchSettings, saveTouchSettings, type TouchSettings as TouchPreferences } from "@/game/touchControls";
 import type { SegmentPayload } from "@/game/run";
@@ -265,6 +265,7 @@ export function GameCanvas() {
   const beginRunFn = useServerFn(beginSpeedrun);
   const cancelRunFn = useServerFn(cancelSpeedrun);
   const submitRunFn = useServerFn(submitSpeedrun);
+  const lootSeedRef = useRef(CARD_SEASON_SEED);
   const activeRunRef = useRef<string | null>(null);
   const videoRef = useRef<RunVideoRecorder | null>(null);
   const segmentsRef = useRef<SegmentPayload[]>([]);
@@ -504,7 +505,7 @@ export function GameCanvas() {
     // Practice starts at a later phase skip the throne-room intro.
     bossIntroPlayedRef.current = (lv.finale?.startPhase ?? 0) > 0; bossDefeatPlayedRef.current = false; killFreezeRef.current = 0; killFreezeDoneRef.current = false;
     levelRef.current = lv;
-    simRef.current = createSim(lv, initialLoadout);
+    simRef.current = createSim(lv, initialLoadout, lootSeedRef.current);
     recRef.current = new InputRecorder();
     rendererRef.current = new Renderer(skinRef.current);
     keysRef.current = 0;
@@ -604,6 +605,7 @@ export function GameCanvas() {
     try {
       const { runId } = await beginRunFn();
       activeRunRef.current = runId;
+      lootSeedRef.current = cardSeedForRun(runId);
       setMode("speedrun");
       setSplits([]);
       setLevelIdx(0);
@@ -626,6 +628,7 @@ export function GameCanvas() {
 
   const startPractice = useCallback(
     (i: number) => {
+      lootSeedRef.current = crypto.getRandomValues(new Uint32Array(1))[0] ?? CARD_SEASON_SEED;
       setMode("practice");
       setSplits([]);
       setLevelIdx(i);
@@ -721,7 +724,7 @@ export function GameCanvas() {
         name: levelRef.current.name,
         frames: s.finishFrame,
         deaths: s.deaths,
-        verified: verifyReplay(levelRef.current, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current),
+        verified: verifyReplay(levelRef.current, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current, s.lootSeed),
       });
     }
   }, []);
@@ -1022,7 +1025,7 @@ export function GameCanvas() {
             name: lv.name,
             frames: s.finishFrame,
             deaths: s.deaths,
-            verified: verifyReplay(lv, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current),
+            verified: verifyReplay(lv, recRef.current.frames, hashState(s), initialLoadoutRef.current, levelPicksRef.current, exitPickRef.current, s.lootSeed),
           });
         }
         if (++hudTick % 6 === 0) {
@@ -1126,7 +1129,7 @@ export function GameCanvas() {
           />
 
           {playing && chest && (
-            <ChestOverlay offer={chest.offer} picks={chest.picks} boss={chest.boss} bossName={level.aerial ? "سولاتري" : "خشمريتا"} loadout={[...simRef.current.loadout]} onPick={selectChestCard} />
+            <ChestOverlay levelIndex={Math.max(0, CAMPAIGN_LEVELS.findIndex(entry => entry.id === level.id))} offer={chest.offer} picks={chest.picks} boss={chest.boss} bossName={level.aerial ? "سولاتري" : "خشمريتا"} loadout={[...simRef.current.loadout]} onPick={selectChestCard} />
           )}
           {playing && cinematic && (
             <div className="pointer-events-none absolute inset-0 z-40" dir="rtl">

@@ -1,4 +1,4 @@
-import { emptyLoadout } from "./cards";
+import { CARD_SEASON_SEED, emptyLoadout } from "./cards";
 import { IN_MASK } from "./input";
 import type { Level } from "./level";
 import { chooseChest, completeTransition, createSim, hashState, step, type SimState } from "./sim";
@@ -43,8 +43,9 @@ export function replay(
   loadout: readonly number[] = emptyLoadout(),
   picks: number[][] = [],
   exitPick: number[] = [],
+  lootSeed = CARD_SEASON_SEED,
 ): SimState {
-  const s = createSim(level, loadout);
+  const s = createSim(level, loadout, lootSeed);
   let cursor = 0;
   for (const f of frames) {
     if (s.pendingChest >= 0) {
@@ -71,9 +72,10 @@ export function verifyReplay(
   loadout: readonly number[] = emptyLoadout(),
   picks: number[][] = [],
   exitPick: number[] = [],
+  lootSeed = CARD_SEASON_SEED,
 ): boolean {
   try {
-    return hashState(replay(level, decodeRLE(encodeRLE(frames)), loadout, picks, exitPick)) === expectedHash;
+    return hashState(replay(level, decodeRLE(encodeRLE(frames)), loadout, picks, exitPick, lootSeed)) === expectedHash;
   } catch {
     return false;
   }
