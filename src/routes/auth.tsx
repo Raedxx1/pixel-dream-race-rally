@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
+import { authErrorText, normalizeAuthEmail, signupEmailText, validAuthEmail } from "@/lib/auth-feedback";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -69,7 +70,7 @@ function AuthPage() {
     try {
       if (signup) {
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email,
+          email: normalizeAuthEmail(email),
           password,
           options: {
             data: { display_name: displayName.trim() },
@@ -78,20 +79,16 @@ function AuthPage() {
         });
         if (signUpError) throw signUpError;
         if (!data.session) {
-          setMessage("تم إنشاء حسابك. افتح رسالة التأكيد في إيميلك، وبعدها سجّل دخولك.");
+          setMessage(signupEmailText(data.user?.identities));
           return;
         }
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+        const { error: signInError } = await supabase.auth.signInWithPassword({ email: normalizeAuthEmail(email), password });
         if (signInError) throw signInError;
       }
       await navigate({ to: "/profile" });
     } catch (cause) {
-      setError(
-        cause instanceof Error && cause.message.includes("Invalid login")
-          ? "الإيميل أو كلمة المرور غير صحيحة"
-          : "تعذر إكمال العملية. تأكد من البيانات وحاول مرة ثانية.",
-      );
+      setError(authErrorText(cause));
     } finally {
       setBusy(false);
     }
@@ -111,18 +108,28 @@ function AuthPage() {
     if (!result.redirected) await navigate({ to: "/profile" });
   };
 
-  const forgot = async () => {
-    if (!email) {
-      setError("اكتب إيميلك أولًا عشان نرسل رابط الاستعادة");
+  const sendEmail = async (kind: "confirmation" | "recovery") => {
+    setError("");
+    setMessage("");
+    if (!validAuthEmail(email)) {
+      setError("اكتب إيميلك الصحيح أولًا عشان نرسل الرابط.");
       return;
     }
     setBusy(true);
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-    setBusy(false);
-    if (resetError) setError("تعذر إرسال رابط الاستعادة");
-    else setMessage("أرسلنا رابط تغيير كلمة المرور إلى إيميلك.");
+    try {
+      const address = normalizeAuthEmail(email);
+      const { error: sendError } = kind === "confirmation"
+        ? await supabase.auth.resend({ type: "signup", email: address, options: { emailRedirectTo: window.location.origin } })
+        : await supabase.auth.resetPasswordForEmail(address, { redirectTo: `${window.location.origin}/reset-password` });
+      if (sendError) throw sendError;
+      setMessage(kind === "confirmation"
+        ? "تم طلب رسالة التأكيد. إذا حسابك ينتظر التأكيد بتوصلك رسالة؛ شيّك البريد غير المرغوب فيه. إذا إيميلك مؤكّد من قبل، سجّل دخولك مباشرة."
+        : "تم طلب رابط الاستعادة. إذا عندك حساب بهذا الإيميل بتوصلك رسالة؛ شيّك البريد غير المرغوب فيه.");
+    } catch (cause) {
+      setError(authErrorText(cause));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const socialClass =
@@ -202,10 +209,13 @@ function AuthPage() {
           </button>
         </form>
         {!signup && (
-          <button type="button" onClick={forgot} className="mt-3 text-sm font-bold text-accent">
+          <button type="button" disabled={busy} onClick={() => void sendEmail("recovery")} className="mt-3 text-sm font-bold text-accent disabled:opacity-50">
             نسيت كلمة المرور؟
           </button>
         )}
+        <button type="button" disabled={busy} onClick={() => void sendEmail("confirmation")} className="mt-3 block text-sm font-bold text-accent disabled:opacity-50">
+          إعادة إرسال رسالة التأكيد
+        </button>
         <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
           <span className="h-px flex-1 bg-border" />
           أو

@@ -1,5 +1,11 @@
 # Solatri Aerial Boss Fight Roadmap
 
+## Login email troubleshooting
+- [x] Inspect email setup, recent auth logs and affected known accounts without disabling confirmation
+- [x] Add confirmation resend, safe repeated-signup feedback and actionable Arabic errors
+- [x] Verify email actions in the running page with mocked auth responses and run focused tests
+- [x] Check ngah2o25@gmail.com: already confirmed, not suppressed; no visible managed delivery events
+
 - [x] Phase 1: Aerial engine (`src/game/air.ts`), `SimState.air`, `Level.aerial`, `SOLATRI_TRIAL` after `w4` in `CAMPAIGN_LEVELS` & `PRACTICE_LEVELS`, `GAME_VERSION` bump, `run.ts` 7 segments
 - [x] Phase 2: Solatri boss state & attacks (`src/game/airBoss.ts`) — Phases 1/2/3, Overheat, Mega-Rocket, phase checkpoints, taunts, tuning
 - [x] Phase 3: Pixel art & animation (`src/game/airArt.ts`) — Solatri poses/expressions, Thunder Rig + damage, 7 character planes + cockpit heads + animations
