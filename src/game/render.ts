@@ -46,6 +46,7 @@ import type { BossCinematic } from "./bossCinematic";
 import { EV_BOSS_HIT, EV_BOSS_HURT, EV_BOSS_DEFEAT } from "./boss";
 import { EV_DARK_FLOOR } from "./dark";
 import { CARD_DEFS, cardStats } from "./cards";
+import { cameraEase, cameraLookahead, decayCameraShake } from "./camera";
 
 const rarityColors = new Map<string, string>();
 function rarityColor(rarity: string): string {
@@ -485,6 +486,9 @@ export class Renderer {
   rings: Ring[] = [];
   camX = 0;
   camY = 0;
+  lookX = 0;
+  cameraReady = false;
+  cameraComfort = true;
   shake = 0;
   flash = 0;
   t = 0;
@@ -645,7 +649,6 @@ export class Renderer {
       this.rings.push({ x: cx, y: fy - 9, r: 4, max: 22, color: dashColors[0] ?? "#ffb347" });
       this.sx = 1.35;
       this.sy = 0.75;
-      if (!reducedMotion) this.shake = 3;
     }
     if (s.events & EV_BOMB) {
       this.burst(cx, fy, 34, fx.boom, 4, 3, 0.06, true);
@@ -653,10 +656,7 @@ export class Renderer {
       this.rings.push({ x: cx, y: fy, r: 4, max: 48, color: fx.boom[1] ?? "#ffe066" });
       this.sx = 0.7;
       this.sy = 1.35;
-      if (!reducedMotion) {
-        this.shake = 8;
-        this.flash = 0.5;
-      }
+      if (!reducedMotion) this.flash = 0.5;
     }
     if (s.events & EV_SPRING) {
       this.springAnim = 12;
@@ -752,22 +752,35 @@ export class Renderer {
     // running dust
     if (p.onGround && Math.abs(p.vx) > 400 && t % 6 === 0) this.burst(px + PW / 2, py + PH, 1, ["#e3b878"], 0.6, 2, -0.01);
 
-    // camera
+    // Camera: a small, separately eased look-ahead prevents sharp swings on direction changes.
+    const calmCamera = this.reducedMotion || this.cameraComfort;
+    const desiredLookX = cameraLookahead(p.facing, calmCamera);
+    const lookEase = cameraEase(elapsedMs, calmCamera ? 0.055 : 0.075);
+    if (!this.cameraReady) this.lookX = desiredLookX;
+    else this.lookX += (desiredLookX - this.lookX) * lookEase;
     const fightArena = level.boss && s.boss && s.boss.phase !== "dormant" ? level.boss : level.finale && s.dark ? level.finale : null;
-    const targetX = fightArena ? (fightArena.left + fightArena.right) / 2 - VIEW_W / 2 : px + PW / 2 - VIEW_W / 2 + p.facing * 36;
+    const targetX = fightArena ? (fightArena.left + fightArena.right) / 2 - VIEW_W / 2 : px + PW / 2 - VIEW_W / 2 + this.lookX;
     const targetY = fightArena ? fightArena.floor - VIEW_H + (fightArena === level.finale ? 46 : 30) : py - VIEW_H / 2 + 10;
-    this.camX += (targetX - this.camX) * 0.1;
-    this.camY += (targetY - this.camY) * 0.1;
+    if (!this.cameraReady) {
+      this.camX = targetX;
+      this.camY = targetY;
+      this.cameraReady = true;
+    } else {
+      const followEase = cameraEase(elapsedMs, calmCamera ? 0.06 : 0.085);
+      this.camX += (targetX - this.camX) * followEase;
+      this.camY += (targetY - this.camY) * followEase;
+    }
     this.camX = Math.max(Math.min(0, (level.width * TILE - VIEW_W) / 2), Math.min(level.width * TILE - VIEW_W, this.camX));
     // Tall screens keep the route above the overlaid touch controls, not at the bottom edge.
     this.camY = Math.max(Math.min(-40, level.height * TILE - VIEW_H * 0.7), Math.min(level.height * TILE - VIEW_H + 14, this.camY));
     let sx = 0;
     let sy = 0;
-    if (this.shake > 0) {
-      sx = (Math.random() - 0.5) * this.shake;
-      sy = (Math.random() - 0.5) * this.shake;
-      this.shake *= 0.85;
-      if (this.shake < 0.3) this.shake = 0;
+    if (calmCamera) this.shake = 0;
+    if (this.shake > 0 && elapsedMs > 0 && !calmCamera) {
+      const impactShake = this.shake * 0.35;
+      sx = (Math.random() - 0.5) * impactShake;
+      sy = (Math.random() - 0.5) * impactShake;
+      this.shake = decayCameraShake(this.shake, elapsedMs);
     }
     const cx = Math.round(this.camX + sx);
     const cy = Math.round(this.camY + sy);

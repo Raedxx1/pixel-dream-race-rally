@@ -216,6 +216,7 @@ interface PendingUpload {
 
 const BEST_KEY = "xdm-best-run";
 const WELCOME_KEY = "xdm-welcome-seen-v1";
+const CAMERA_COMFORT_KEY = "xdm-camera-comfort";
 
 export function GameCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -253,6 +254,8 @@ export function GameCanvas() {
   const [combatHud, setCombatHud] = useState({ charge: 0, cooldown: 0 });
   const [hud, setHud] = useState<Hud>({ frames: 0, deaths: 0, kills: 0, boost: 0, switchMask: 0, loadout: emptyLoadout() });
   const [sound, setSound] = useState<AudioSettings>(DEFAULT_AUDIO);
+  const [cameraComfort, setCameraComfort] = useState(true);
+  const cameraComfortRef = useRef(true);
   const [controls, setControls] = useState<ControlSettings>(() => defaultControlSettings());
   const controlsRef = useRef(controls);
   const [aimCursorVisible, setAimCursorVisible] = useState(false);
@@ -361,6 +364,13 @@ export function GameCanvas() {
     setSound(s);
     audio.setSettings(s);
     setTouchSettings(loadTouchSettings());
+    try {
+      const calm = localStorage.getItem(CAMERA_COMFORT_KEY) !== "off";
+      cameraComfortRef.current = calm;
+      setCameraComfort(calm);
+    } catch {
+      // The comfortable default still applies when storage is unavailable.
+    }
     const savedControls = loadControlSettings();
     controlsRef.current = savedControls;
     setControls(savedControls);
@@ -409,6 +419,16 @@ export function GameCanvas() {
     const next = { ...sound, ...patch };
     setSound(next);
     audio.setSettings(next);
+  };
+
+  const changeCameraComfort = (enabled: boolean) => {
+    cameraComfortRef.current = enabled;
+    setCameraComfort(enabled);
+    try {
+      localStorage.setItem(CAMERA_COMFORT_KEY, enabled ? "on" : "off");
+    } catch {
+      // The setting still works for this session.
+    }
   };
 
   const dismissWelcome = () => {
@@ -1053,6 +1073,7 @@ export function GameCanvas() {
       ctx.setTransform(displayScale, 0, 0, displayScale, 0, 0);
       ctx.imageSmoothingEnabled = false;
       renderer.reducedMotion = reduced;
+      renderer.cameraComfort = cameraComfortRef.current;
       // Hit-stop: hold the frame for the first 150 ms, then slow-mo at 20% speed.
       const freezeMs = killFreezeRef.current;
       const visualDt = freezeMs > 0 ? (freezeMs > 750 ? 0 : dt * 0.2) : dt;
@@ -1312,6 +1333,19 @@ export function GameCanvas() {
                     />
                   </label>
                 ))}
+                <label className="flex min-h-11 cursor-pointer items-start gap-3 border-t border-primary/30 pt-3 text-start">
+                  <input
+                    type="checkbox"
+                    checked={cameraComfort}
+                    onChange={(e) => changeCameraComfort(e.target.checked)}
+                    className="mt-1 size-5 shrink-0 accent-primary"
+                    aria-label="كاميرا هادئة"
+                  />
+                  <span>
+                    <span className="block font-black">كاميرا هادئة</span>
+                    <span className="block text-xs font-bold text-muted-foreground">بدون اهتزاز، ومع انتقال أخف عند تغيير الاتجاه.</span>
+                  </span>
+                </label>
               </div>
               <div className="w-full max-w-md border-y border-primary/30 py-3">
                 <TouchSettings settings={touchSettings} onChange={changeTouchSettings} />

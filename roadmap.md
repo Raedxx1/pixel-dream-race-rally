@@ -1,5 +1,9 @@
 # Solatri Aerial Boss Fight Roadmap
 
+## Camera comfort
+- [x] Reduce direction-change sway, remove routine jump/dash shake and add a saved calm-camera option
+- [x] Test camera motion rules and verify the setting in live play
+
 ## Login email troubleshooting
 - [x] Inspect email setup, recent auth logs and affected known accounts without disabling confirmation
 - [x] Add confirmation resend, safe repeated-signup feedback and actionable Arabic errors
