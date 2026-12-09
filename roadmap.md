@@ -1,5 +1,9 @@
 # Solatri Aerial Boss Fight Roadmap
 
+## Practice card loadouts
+- [ ] Let practice players choose any existing card, with normal stack limits, before any stage or boss
+- [ ] Keep the selection out of official speedruns and verify the picker on desktop and mobile
+
 ## Camera comfort
 - [x] Reduce direction-change sway, remove routine jump/dash shake and add a saved calm-camera option
 - [x] Test camera motion rules and verify the setting in live play

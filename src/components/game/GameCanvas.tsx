@@ -60,8 +60,9 @@ import { SkinPreview } from "./SkinPreview";
 import { MobileControls } from "./MobileControls";
 import { TouchSettings } from "./TouchSettings";
 import { ChestOverlay, CardIcon } from "./ChestOverlay";
+import { PracticeCardPicker } from "./PracticeCardPicker";
 import { CARD_DEFS, CARD_SEASON_SEED, cardSeedForRun, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
-import { ENDING_FLAGS_KEY, NO_ENDINGS, endingUnlocked, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
+import { ENDING_FLAGS_KEY, NO_ENDINGS, cyclePracticeCard, endingUnlocked, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
 import { TouchInputs, DEFAULT_TOUCH, loadTouchSettings, saveTouchSettings, type TouchSettings as TouchPreferences } from "@/game/touchControls";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
@@ -188,6 +189,7 @@ interface Split {
 type Screen =
   | { kind: "menu" }
   | { kind: "select" }
+  | { kind: "practiceCards" }
   | { kind: "top" }
   | { kind: "contest" }
   | { kind: "settings" }
@@ -249,6 +251,7 @@ export function GameCanvas() {
   const [levelIdx, setLevelIdx] = useState(0);
   const [splits, setSplits] = useState<Split[]>([]);
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
+  const [practiceLoadout, setPracticeLoadout] = useState<Loadout>(emptyLoadout());
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeOpenRef = useRef(false);
   const [combatHud, setCombatHud] = useState({ charge: 0, cooldown: 0 });
@@ -652,9 +655,9 @@ export function GameCanvas() {
       setMode("practice");
       setSplits([]);
       setLevelIdx(i);
-      loadLevel(PRACTICE_LEVELS[i] ?? TEST_ROOM);
+      loadLevel(PRACTICE_LEVELS[i] ?? TEST_ROOM, practiceLoadout);
     },
-    [loadLevel],
+    [loadLevel, practiceLoadout],
   );
 
   const toMenu = useCallback(() => {

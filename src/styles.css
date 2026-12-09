@@ -581,3 +581,55 @@
   .chest-card__back { display: none; }
   .chest-card__front { transform: none; }
 }
+
+/* Practice-only loadout picker. These choices never enter official run creation. */
+.practice-picker { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 10px; padding: 14px; color: var(--foreground); background: color-mix(in oklch, var(--background) 92%, transparent); backdrop-filter: blur(5px); }
+.practice-picker__header { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; max-width: 1120px; width: 100%; margin: 0 auto; text-align: right; }
+.practice-picker__header h2 { margin: 0; color: var(--accent); font-size: clamp(20px, 3vw, 32px); font-weight: 900; }
+.practice-picker__header p { margin: 3px 0 0; color: var(--muted-foreground); font-size: 12px; font-weight: 800; }
+.practice-picker__summary { flex: 0 0 auto; padding: 7px 11px; border: 1px solid var(--border); border-radius: 9px; color: var(--muted-foreground); background: var(--card); font-size: 12px; font-weight: 800; }
+.practice-picker__summary strong { color: var(--accent); font-size: 16px; }
+.practice-picker__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 4px 12px; }
+.practice-rarity { max-width: 1120px; margin: 0 auto 12px; }
+.practice-rarity h3 { --rarity: var(--rarity-common); margin: 0 0 6px; color: var(--rarity); font-size: 14px; font-weight: 900; text-align: right; }
+.practice-rarity h3[data-rarity="rare"] { --rarity: var(--rarity-rare); }
+.practice-rarity h3[data-rarity="epic"] { --rarity: var(--rarity-epic); }
+.practice-rarity h3[data-rarity="legendary"] { --rarity: var(--rarity-legendary); }
+.practice-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.practice-card { --rarity: var(--rarity-common); display: flex; min-width: 0; min-height: 142px; flex-direction: column; align-items: stretch; gap: 6px; padding: 9px; border: 2px solid color-mix(in oklch, var(--rarity) 55%, var(--border)); border-radius: 10px; color: var(--foreground); background: color-mix(in oklch, var(--rarity) 7%, var(--card)); text-align: right; cursor: pointer; transition: border-color .12s, transform .12s, background .12s; }
+.practice-card[data-rarity="rare"] { --rarity: var(--rarity-rare); }
+.practice-card[data-rarity="epic"] { --rarity: var(--rarity-epic); }
+.practice-card[data-rarity="legendary"] { --rarity: var(--rarity-legendary); }
+.practice-card:hover, .practice-card:focus-visible { border-color: var(--rarity); outline: 2px solid var(--rarity); outline-offset: 1px; transform: translateY(-2px); }
+.practice-card[data-selected="true"] { border-color: var(--accent); background: color-mix(in oklch, var(--accent) 11%, var(--card)); box-shadow: inset 0 0 0 1px var(--accent); }
+.practice-card__heading { display: flex; align-items: center; gap: 7px; }
+.practice-card__heading .chest-card__icon { flex: 0 0 auto; width: 38px; height: 38px; margin: 0; padding: 5px; }
+.practice-card__heading strong { color: var(--rarity); font-size: 14px; font-weight: 900; }
+.practice-card__value { flex: 1; color: var(--muted-foreground); font-size: 11px; line-height: 1.55; font-weight: 800; }
+.practice-card__count { padding-top: 5px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 900; text-align: center; }
+.practice-card[data-selected="true"] .practice-card__count { color: var(--accent); }
+.practice-picker__footer { display: flex; flex: 0 0 auto; justify-content: center; gap: 10px; }
+.practice-picker__footer button { min-height: 42px; padding: 8px 18px; border: 2px solid var(--border); border-radius: 10px; color: var(--foreground); background: var(--card); font-weight: 900; cursor: pointer; }
+.practice-picker__footer button:disabled { opacity: .45; cursor: default; }
+.practice-picker__footer .practice-picker__done { border-color: var(--accent); color: var(--accent-foreground); background: var(--accent); }
+@media (max-width: 640px) {
+  .practice-picker { gap: 7px; padding: 9px; }
+  .practice-picker__header p { font-size: 10px; }
+  .practice-picker__summary { padding: 4px 8px; font-size: 10px; }
+  .practice-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .practice-card { min-height: 146px; padding: 7px; }
+  .practice-card__heading { align-items: flex-start; gap: 5px; }
+  .practice-card__heading .chest-card__icon { width: 32px; height: 32px; }
+  .practice-card__heading strong { font-size: 12px; }
+  .practice-card__value { font-size: 10px; }
+  .practice-picker__footer button { padding-inline: 12px; font-size: 12px; }
+}
+@media (max-height: 520px) {
+  .practice-picker__header p { display: none; }
+  .practice-picker__header h2 { font-size: 19px; }
+  .practice-picker__footer button { min-height: 34px; padding-block: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .practice-card { transition: none; }
+  .practice-card:hover, .practice-card:focus-visible { transform: none; }
+}

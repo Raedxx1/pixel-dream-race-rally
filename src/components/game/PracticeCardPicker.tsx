@@ -1,0 +1,76 @@
+import { CARD_DEFS, cardValueText, type CardRarity } from "@/game/cards";
+import { CardIcon } from "./ChestOverlay";
+
+const RARITIES: readonly { id: CardRarity; label: string; stars: number }[] = [
+  { id: "common", label: "شائعة", stars: 1 },
+  { id: "rare", label: "نادرة", stars: 2 },
+  { id: "epic", label: "ملحمية", stars: 3 },
+  { id: "legendary", label: "أسطورية", stars: 4 },
+];
+
+interface PracticeCardPickerProps {
+  loadout: readonly number[];
+  onCycle: (index: number) => void;
+  onClear: () => void;
+  onDone: () => void;
+}
+
+export function PracticeCardPicker({ loadout, onCycle, onClear, onDone }: PracticeCardPickerProps) {
+  const selectedTypes = loadout.filter(count => count > 0).length;
+  const selectedCopies = loadout.reduce((total, count) => total + count, 0);
+
+  return (
+    <section className="practice-picker" dir="rtl" aria-labelledby="practice-cards-title">
+      <header className="practice-picker__header">
+        <div>
+          <h2 id="practice-cards-title">🃏 جهّز كروت التدريب</h2>
+          <p>كل البطاقات متاحة · اختر نسخة أو نسختين، والضغطة الثالثة تشيلها</p>
+        </div>
+        <div className="practice-picker__summary" aria-live="polite">
+          <strong>{selectedTypes}</strong> نوع مختار · <strong>{selectedCopies}</strong> نسخة
+        </div>
+      </header>
+
+      <div className="practice-picker__scroll">
+        {RARITIES.map(rarity => (
+          <section key={rarity.id} className="practice-rarity" aria-labelledby={`practice-rarity-${rarity.id}`}>
+            <h3 id={`practice-rarity-${rarity.id}`} data-rarity={rarity.id}>
+              {rarity.label} · {"★".repeat(rarity.stars)}
+            </h3>
+            <div className="practice-card-grid">
+              {CARD_DEFS.map((card, index) => ({ card, index })).filter(({ card }) => card.rarity === rarity.id).map(({ card, index }) => {
+                const count = loadout[index] ?? 0;
+                const withoutThisCard = loadout.map((value, cardIndex) => cardIndex === index ? 0 : value);
+                const description = cardValueText(index, withoutThisCard);
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    data-rarity={card.rarity}
+                    data-selected={count > 0 ? "true" : "false"}
+                    className="practice-card"
+                    aria-pressed={count > 0}
+                    aria-label={`${card.name}، ${description}. ${count ? `مختارة ${count} من ${card.maxStacks}` : "غير مختارة"}`}
+                    onClick={() => onCycle(index)}
+                  >
+                    <span className="practice-card__heading">
+                      <CardIcon id={card.id} />
+                      <strong>{card.name}</strong>
+                    </span>
+                    <span className="practice-card__value">{description}</span>
+                    <span className="practice-card__count">{count ? `مختارة ×${count} ✓` : "اضغط للاختيار"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <footer className="practice-picker__footer">
+        <button type="button" className="practice-picker__clear" onClick={onClear} disabled={selectedCopies === 0}>تصفير الكروت</button>
+        <button type="button" className="practice-picker__done" onClick={onDone}>تم — اختر المرحلة ←</button>
+      </footer>
+    </section>
+  );
+}

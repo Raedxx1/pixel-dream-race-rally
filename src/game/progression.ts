@@ -1,10 +1,19 @@
-import { normalizeLoadout, type Loadout } from "./cards";
+import { CARD_DEFS, normalizeLoadout, type Loadout } from "./cards";
 
 export type PlayMode = "speedrun" | "practice";
 
 /** Both modes are continuous sessions; only starting a new session resets cards. */
 export function nextLevelLoadout(_mode: PlayMode, current: readonly number[]): Loadout {
   return normalizeLoadout(current);
+}
+
+/** Practice cards cycle 0 → 1 → 2 → 0; official runs never call this helper. */
+export function cyclePracticeCard(current: readonly number[], index: number): Loadout {
+  const next = normalizeLoadout(current);
+  const card = CARD_DEFS[index];
+  if (!card) return next;
+  next[index] = ((next[index] ?? 0) + 1) % (card.maxStacks + 1);
+  return next;
 }
 
 /** The two endings of the final boss. Saved on the device only: never in the sim, the replay or a run. */
