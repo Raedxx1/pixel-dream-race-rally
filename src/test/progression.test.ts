@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { addCard, cardIndex, emptyLoadout } from "@/game/cards";
-import { cyclePracticeCard, nextLevelLoadout, type PlayMode } from "@/game/progression";
+import { PRACTICE_CARD_LIMIT, cyclePracticeCard, loadoutCopies, parseDiscoveredCards, nextLevelLoadout, type PlayMode } from "@/game/progression";
 
 describe("level progression", () => {
   it.each<PlayMode>(["practice", "speedrun"])("carries the earned card into the next %s level", (mode) => {
@@ -31,5 +31,19 @@ describe("level progression", () => {
     expect(two[index]).toBe(2);
     expect(cleared[index]).toBe(0);
     expect(original[index]).toBe(0);
+  });
+
+  it("caps practice loadouts at seven copies", () => {
+    let loadout = emptyLoadout();
+    for (let i = 0; i < 10; i++) loadout = cyclePracticeCard(loadout, i);
+    expect(loadoutCopies(loadout)).toBe(PRACTICE_CARD_LIMIT);
+    expect(loadout[8]).toBe(0);
+    const cleared = cyclePracticeCard(loadout, 0);
+    expect(cleared[0]).toBe(0);
+  });
+
+  it("reads only known discovered card ids", () => {
+    expect([...parseDiscoveredCards('["chain","nope",3]')]).toEqual(["chain"]);
+    expect(parseDiscoveredCards("bad").size).toBe(0);
   });
 });

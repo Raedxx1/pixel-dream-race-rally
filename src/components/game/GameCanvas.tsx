@@ -62,7 +62,7 @@ import { TouchSettings } from "./TouchSettings";
 import { ChestOverlay, CardIcon } from "./ChestOverlay";
 import { PracticeCardPicker } from "./PracticeCardPicker";
 import { CARD_DEFS, CARD_SEASON_SEED, cardSeedForRun, cardStats, emptyLoadout, type Loadout } from "@/game/cards";
-import { ENDING_FLAGS_KEY, NO_ENDINGS, cyclePracticeCard, endingUnlocked, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
+import { ENDING_FLAGS_KEY, NO_ENDINGS, DISCOVERED_CARDS_KEY, cyclePracticeCard, endingUnlocked, parseDiscoveredCards, PRACTICE_CARD_LIMIT, nextLevelLoadout, parseEndingFlags, serializeEndingFlags, withEnding, type EndingFlags, type EndingId } from "@/game/progression";
 import { TouchInputs, DEFAULT_TOUCH, loadTouchSettings, saveTouchSettings, type TouchSettings as TouchPreferences } from "@/game/touchControls";
 import type { SegmentPayload } from "@/game/run";
 import { supabase } from "@/integrations/supabase/client";
@@ -252,6 +252,10 @@ export function GameCanvas() {
   const [splits, setSplits] = useState<Split[]>([]);
   const [screen, setScreen] = useState<Screen>({ kind: "menu" });
   const [practiceLoadout, setPracticeLoadout] = useState<Loadout>(emptyLoadout());
+  const [discoveredCards, setDiscoveredCards] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    try { setDiscoveredCards(parseDiscoveredCards(localStorage.getItem(DISCOVERED_CARDS_KEY))); } catch { /* Discovery badges stay empty. */ }
+  }, []);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeOpenRef = useRef(false);
   const [combatHud, setCombatHud] = useState({ charge: 0, cooldown: 0 });
@@ -725,7 +729,15 @@ export function GameCanvas() {
 
   const selectChestCard = useCallback((index: number) => {
     const s = simRef.current;
-    if (s.pendingChest < 0 || s.pendingOffer[index] === undefined) return;
+    const pickedCard = s.pendingOffer[index];
+    if (s.pendingChest < 0 || pickedCard === undefined) return;
+    const pickedId = CARD_DEFS[pickedCard]?.id;
+    if (pickedId) setDiscoveredCards(current => {
+      if (current.has(pickedId)) return current;
+      const next = new Set(current); next.add(pickedId);
+      try { localStorage.setItem(DISCOVERED_CARDS_KEY, JSON.stringify([...next])); } catch { /* Badge only. */ }
+      return next;
+    });
     const wasFinished = s.finished;
     chooseChest(s, index);
     const selection = [...chestSelectionRef.current, index];
@@ -1487,6 +1499,9 @@ export function GameCanvas() {
           {screen.kind === "select" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-y-auto rounded-xl bg-background/75 p-2 text-center backdrop-blur-sm md:gap-4 md:p-4">
               <p className="text-base font-black text-accent md:text-4xl">{AR.chooseLevel}</p>
+              <button type="button" onClick={() => setScreen({ kind: "practiceCards" })} className={ghostBtn}>
+                🃏 كروت التدريب · {practiceLoadout.reduce((total, count) => total + count, 0)}/{PRACTICE_CARD_LIMIT}
+              </button>
               <div className="grid w-full max-w-2xl shrink-0 grid-cols-3 gap-1 md:gap-3">
                 {PRACTICE_LEVELS.map((lv, i) => (
                   <Button
@@ -1510,6 +1525,16 @@ export function GameCanvas() {
                 {AR.back}
               </button>
             </div>
+          )}
+
+          {screen.kind === "practiceCards" && (
+            <PracticeCardPicker
+              loadout={practiceLoadout}
+              discovered={discoveredCards}
+              onCycle={index => setPracticeLoadout(current => cyclePracticeCard(current, index))}
+              onClear={() => setPracticeLoadout(emptyLoadout())}
+              onDone={() => setScreen({ kind: "select" })}
+            />
           )}
 
           {screen.kind === "levelDone" && !cinematic && (

@@ -1,5 +1,6 @@
 import { CARD_DEFS, cardValueText, type CardRarity } from "@/game/cards";
 import { CardIcon } from "./ChestOverlay";
+import { PRACTICE_CARD_LIMIT } from "@/game/progression";
 
 const RARITIES: readonly { id: CardRarity; label: string; stars: number }[] = [
   { id: "common", label: "شائعة", stars: 1 },
@@ -10,24 +11,27 @@ const RARITIES: readonly { id: CardRarity; label: string; stars: number }[] = [
 
 interface PracticeCardPickerProps {
   loadout: readonly number[];
+  discovered: ReadonlySet<string>;
   onCycle: (index: number) => void;
   onClear: () => void;
   onDone: () => void;
 }
 
-export function PracticeCardPicker({ loadout, onCycle, onClear, onDone }: PracticeCardPickerProps) {
+export function PracticeCardPicker({ loadout, discovered, onCycle, onClear, onDone }: PracticeCardPickerProps) {
   const selectedTypes = loadout.filter(count => count > 0).length;
   const selectedCopies = loadout.reduce((total, count) => total + count, 0);
+  const full = selectedCopies >= PRACTICE_CARD_LIMIT;
+  const discoveredCount = CARD_DEFS.filter(card => discovered.has(card.id)).length;
 
   return (
     <section className="practice-picker" dir="rtl" aria-labelledby="practice-cards-title">
       <header className="practice-picker__header">
         <div>
           <h2 id="practice-cards-title">🃏 جهّز كروت التدريب</h2>
-          <p>كل البطاقات متاحة · اختر نسخة أو نسختين، والضغطة الثالثة تشيلها</p>
+          <p>كل البطاقات متاحة للتجربة · الحد {PRACTICE_CARD_LIMIT} نسخ · اكتشفت {discoveredCount} من {CARD_DEFS.length}</p>
         </div>
         <div className="practice-picker__summary" aria-live="polite">
-          <strong>{selectedTypes}</strong> نوع مختار · <strong>{selectedCopies}</strong> نسخة
+          <strong>{selectedTypes}</strong> نوع مختار · <strong>{selectedCopies}/{PRACTICE_CARD_LIMIT}</strong> نسخة{full ? " · ممتلئ" : ""}
         </div>
       </header>
 
@@ -41,6 +45,7 @@ export function PracticeCardPicker({ loadout, onCycle, onClear, onDone }: Practi
               {CARD_DEFS.map((card, index) => ({ card, index })).filter(({ card }) => card.rarity === rarity.id).map(({ card, index }) => {
                 const count = loadout[index] ?? 0;
                 const withoutThisCard = loadout.map((value, cardIndex) => cardIndex === index ? 0 : value);
+                const known = discovered.has(card.id);
                 const description = cardValueText(index, withoutThisCard);
                 return (
                   <button
@@ -48,17 +53,19 @@ export function PracticeCardPicker({ loadout, onCycle, onClear, onDone }: Practi
                     type="button"
                     data-rarity={card.rarity}
                     data-selected={count > 0 ? "true" : "false"}
+                    data-discovered={known ? "true" : "false"}
                     className="practice-card"
                     aria-pressed={count > 0}
-                    aria-label={`${card.name}، ${description}. ${count ? `مختارة ${count} من ${card.maxStacks}` : "غير مختارة"}`}
+                    aria-label={`${card.name}، ${known ? "مكتشفة" : "لم تكتشفها بعد"}، ${description}. ${count ? `مختارة ${count} من ${card.maxStacks}` : "غير مختارة"}`}
                     onClick={() => onCycle(index)}
                   >
                     <span className="practice-card__heading">
                       <CardIcon id={card.id} />
                       <strong>{card.name}</strong>
+                      <span className="practice-card__badge">{known ? "مكتشفة" : "جديدة ؟"}</span>
                     </span>
                     <span className="practice-card__value">{description}</span>
-                    <span className="practice-card__count">{count ? `مختارة ×${count} ✓` : "اضغط للاختيار"}</span>
+                    <span className="practice-card__count">{count ? `مختارة ×${count} ✓` : full ? "الحد ممتلئ" : "اضغط للاختيار"}</span>
                   </button>
                 );
               })}
