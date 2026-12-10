@@ -57,6 +57,7 @@ import {
   EV_AIR_GUN, EV_AIR_LASER, EV_AIR_MEGA_SIREN, EV_AIR_OVERHEAT, EV_AIR_PHASE, EV_AIR_ROCKET,
 } from "@/game/air";
 import { SkinPreview } from "./SkinPreview";
+import { InstallGame } from "./InstallGame";
 import { MobileControls } from "./MobileControls";
 import { TouchSettings } from "./TouchSettings";
 import { ChestOverlay, CardIcon } from "./ChestOverlay";
@@ -1278,6 +1279,7 @@ export function GameCanvas() {
                   🎭 الشخصيات
                 </button>
               </div>
+              <InstallGame />
               {submission === "error" && screen.kind === "menu" && (
                 <p
                   role="alert"

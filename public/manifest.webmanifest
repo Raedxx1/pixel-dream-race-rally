@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "اكس دريم مومب",
+  "short_name": "دريم مومب",
+  "description": "لعبة منصات بالبكسل آرت، سبيد رن وتدريب ومنافسات بنتائج معتمدة.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#21152f",
+  "theme_color": "#21152f",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

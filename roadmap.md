@@ -1,5 +1,10 @@
 # Solatri Aerial Boss Fight Roadmap
 
+## Installable game (PWA)
+- [x] Add home-screen metadata and icons derived from the existing Dream painter; keep online services unchanged
+- [x] Add an install action with browser-specific instructions and no offline cache
+- [x] Verify metadata, install-prompt lifecycle, and mobile/desktop menu in the running app
+
 ## Practice card loadouts
 - [ ] Let practice players choose any existing card, with normal stack limits, before any stage or boss
 - [ ] Keep the selection out of official speedruns and verify the picker on desktop and mobile
