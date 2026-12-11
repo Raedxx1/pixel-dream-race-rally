@@ -196,6 +196,16 @@
   --touch-attack: var(--primary);
   --touch-dash: var(--foreground);
 }
+.game-root {
+  position: fixed;
+  left: var(--game-left, 0px);
+  top: var(--game-top, 0px);
+  width: var(--game-width, 100%);
+  height: var(--game-height, 100dvh);
+  container-type: inline-size;
+  isolation: isolate;
+}
+.game-root:fullscreen { left: 0; top: 0; width: 100%; height: 100%; }
 .game-root[data-playing="true"] { touch-action: none; overscroll-behavior: none; }
 .game-root canvas { image-rendering: pixelated; }
 .touch-controls {
@@ -208,15 +218,15 @@
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-  --touch-button: calc(60px * var(--touch-scale));
-  --touch-stick: calc(112px * var(--touch-scale));
+  --touch-button: clamp(48px, calc(60px * var(--touch-scale)), calc(22cqw - 14px));
+  --touch-stick: min(calc(112px * var(--touch-scale)), 36cqw);
 }
 .touch-movement-zone {
   position: absolute;
-  left: max(12px, env(safe-area-inset-left));
-  bottom: max(10px, env(safe-area-inset-bottom));
-  width: 164px;
-  height: 148px;
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(180px, calc(50% - 24px - env(safe-area-inset-left)));
+  height: min(148px, 45%);
   pointer-events: auto;
   touch-action: none;
 }
@@ -253,8 +263,8 @@
 }
 .touch-control-actions {
   position: absolute;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
   width: calc(var(--touch-button) * 2 + 16px);
   height: calc(var(--touch-button) * 2 + 12px);
 }
@@ -288,9 +298,11 @@
 .touch-control-button--ranged { --touch-action-color: var(--stage-ready); top: 0; right: 0; }
 .touch-control-button--dash { --touch-action-color: var(--touch-dash); bottom: 0; left: 0; }
 .touch-control-button--jump { --touch-action-color: var(--touch-jump); right: 0; bottom: 0; }
-.touch-controls[data-left-handed="true"] .touch-movement-zone { left: auto; right: max(12px, env(safe-area-inset-right)); }
-.touch-controls[data-left-handed="true"] .touch-control-actions { right: auto; left: max(12px, env(safe-area-inset-left)); }
-.mobile-game-toolbar { top: max(44px, env(safe-area-inset-top)); }
+.touch-controls[data-left-handed="true"] .touch-movement-zone { left: auto; right: calc(12px + env(safe-area-inset-right)); }
+.touch-controls[data-left-handed="true"] .touch-control-actions { right: auto; left: calc(12px + env(safe-area-inset-left)); }
+.mobile-game-toolbar { top: calc(44px + env(safe-area-inset-top)); }
+.game-root[data-touch="true"] .touch-controls { display: block; }
+.game-root[data-touch="true"] .mobile-game-toolbar { display: flex; }
 .game-panel, .game-pause { overscroll-behavior: contain; }
 .game-panel > *, .game-pause > * { flex-shrink: 0; }
 .game-panel, .game-pause { justify-content: safe center; }
@@ -299,10 +311,10 @@
   .game-panel { padding-top: max(12px, env(safe-area-inset-top)); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .game-level-label { bottom: 6px; }
 }
-@media (pointer: coarse) and (orientation: portrait) {
-  .game-root { --touch-deck: calc(178px + env(safe-area-inset-bottom)); }
-  .game-root[data-playing="true"] .game-area { bottom: var(--touch-deck); }
-  .game-root[data-playing="true"]::after {
+@media (orientation: portrait) {
+  .game-root[data-touch="true"] { --touch-deck: calc(178px + env(safe-area-inset-bottom)); }
+  .game-root[data-touch="true"][data-playing="true"] .game-area { bottom: var(--touch-deck); }
+  .game-root[data-touch="true"][data-playing="true"]::after {
     content: "";
     position: absolute;
     bottom: 0;
@@ -312,12 +324,10 @@
     border-top: 1px solid var(--border);
     pointer-events: none;
   }
-  .touch-movement-zone { width: calc(50% - 20px); }
-  .touch-control-actions { bottom: max(20px, env(safe-area-inset-bottom)); }
+  .touch-control-actions { bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
-@media (pointer: coarse) and (orientation: landscape) {
-  .touch-movement-zone { width: 180px; }
-  .mobile-game-toolbar { top: 38px; }
+@media (orientation: landscape) {
+  .mobile-game-toolbar { top: calc(38px + env(safe-area-inset-top)); }
   .mobile-game-toolbar button { width: 44px; height: 44px; }
   .game-panel { gap: 8px; }
 }

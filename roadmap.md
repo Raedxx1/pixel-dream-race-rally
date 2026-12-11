@@ -1,5 +1,10 @@
 # Solatri Aerial Boss Fight Roadmap
 
+## App screen and controls
+- [x] Fill the available mobile/desktop viewport and keep every touch control inside safe screen bounds
+- [x] Prefer fullscreen installation and hide fullscreen controls in installed/native app displays
+- [x] Verify mobile portrait, landscape and desktop gameplay, pause and app-display detection
+
 ## Installable game (PWA)
 - [x] Add home-screen metadata and icons derived from the existing Dream painter; keep online services unchanged
 - [x] Add an install action with browser-specific instructions and no offline cache

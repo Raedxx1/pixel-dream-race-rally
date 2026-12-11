@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
+import { availableGameViewport, isAppDisplay, isNativeGameShell } from "@/game/display";
 
 import {
   CONTROL_ACTIONS,
@@ -244,6 +245,8 @@ export function GameCanvas() {
   const [pauseReason, setPauseReason] = useState<PauseReason>("manual");
   const pauseReasonRef = useRef<PauseReason>("manual");
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [appDisplay, setAppDisplay] = useState(false);
+  const [touchDisplay, setTouchDisplay] = useState(false);
   const [fullscreenMessage, setFullscreenMessage] = useState("");
   const skinRef = useRef<SkinId>(DEFAULT_SKIN);
   const [skinId, setSkinId] = useState<SkinId>(DEFAULT_SKIN);
@@ -299,6 +302,50 @@ export function GameCanvas() {
   const initialLoadoutRef = useRef<Loadout>(emptyLoadout());
   const inputBlockedRef = useRef(false);
   const stageAudioRef = useRef(new StageAudio());
+
+  useEffect(() => {
+    const root = gameRootRef.current;
+    if (!root) return;
+    const modes = ["fullscreen", "standalone", "minimal-ui", "window-controls-overlay"].map(mode => window.matchMedia(`(display-mode: ${mode})`));
+    const touch = window.matchMedia("(pointer: coarse)");
+    const host = window as Window & { Capacitor?: { isNativePlatform?: () => boolean } };
+    const ios = navigator as Navigator & { standalone?: boolean };
+    const native = isNativeGameShell(navigator.userAgent, host.Capacitor?.isNativePlatform?.() === true);
+    const update = () => {
+      setAppDisplay(isAppDisplay(modes.some(mode => mode.matches), ios.standalone === true, native));
+      setTouchDisplay(touch.matches || navigator.maxTouchPoints > 0);
+      const viewport = window.visualViewport;
+      const size = availableGameViewport(viewport?.width ?? window.innerWidth, viewport?.height ?? window.innerHeight);
+      root.style.setProperty("--game-width", `${size.width}px`);
+      root.style.setProperty("--game-height", `${size.height}px`);
+      root.style.setProperty("--game-left", `${viewport?.offsetLeft ?? 0}px`);
+      root.style.setProperty("--game-top", `${viewport?.offsetTop ?? 0}px`);
+    };
+    update();
+    // Installed browsers may need a user gesture to hide their remaining chrome.
+    // Native shells control their own system bars; never repeatedly request fullscreen.
+    const immerse = () => {
+      if (!native && isAppDisplay(modes.some(mode => mode.matches), ios.standalone === true, false) && !document.fullscreenElement) {
+        void root.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", immerse, { once: true });
+    window.addEventListener("keydown", immerse, { once: true });
+    window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("scroll", update);
+    modes.forEach(mode => mode.addEventListener("change", update));
+    touch.addEventListener("change", update);
+    return () => {
+      window.removeEventListener("pointerdown", immerse);
+      window.removeEventListener("keydown", immerse);
+      window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("scroll", update);
+      modes.forEach(mode => mode.removeEventListener("change", update));
+      touch.removeEventListener("change", update);
+    };
+  }, []);
 
   const finishCinematic = () => {
     const scene = cinematicRef.current;
@@ -1120,7 +1167,7 @@ export function GameCanvas() {
   statsRef.current = { baseFrames: doneFrames, baseDeaths: doneDeaths, levelLabel };
 
   return (
-    <div ref={gameRootRef} className="game-root relative h-full w-full min-h-0 overflow-hidden bg-background" data-playing={playing && !cinematic} onContextMenu={e => { if (playing) e.preventDefault(); }}>
+    <div ref={gameRootRef} className="game-root relative h-full w-full min-h-0 overflow-hidden bg-background" data-playing={playing && !cinematic} data-app={appDisplay} data-touch={touchDisplay} onContextMenu={e => { if (playing) e.preventDefault(); }}>
       <div ref={areaRef} className="game-area absolute inset-0">
         <div
           className="relative h-full w-full overflow-hidden bg-background"
@@ -1724,9 +1771,9 @@ export function GameCanvas() {
                   {AR.resume}
                 </Button>
                 <div className="grid w-full grid-cols-2 gap-2">
-                  <button type="button" onClick={() => void toggleFullscreen()} className="rounded-xl border-2 border-primary/50 bg-card/60 px-2 py-3 text-sm font-bold hover:bg-card md:text-base">
+                  {!appDisplay && <Button variant="outline" type="button" onClick={() => void toggleFullscreen()} className="h-auto px-2 py-3 text-sm font-bold md:text-base">
                     {isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة ⛶"}
-                  </button>
+                  </Button>}
                   <button type="button" onClick={restart} disabled={submission === "starting"} className="rounded-xl border-2 border-primary/50 bg-card/60 px-2 py-3 text-sm font-bold hover:bg-card disabled:opacity-50 md:text-base">
                     {AR.retry}
                   </button>
@@ -1834,7 +1881,7 @@ export function GameCanvas() {
         </div>
       </div>
       {playing && !paused && !chest && (
-        <div dir="ltr" className="mobile-game-toolbar absolute left-1/2 z-[60] hidden -translate-x-1/2 flex-col items-center gap-1 [@media(pointer:coarse)]:flex">
+        <div dir="ltr" className="mobile-game-toolbar absolute left-1/2 z-[60] hidden -translate-x-1/2 flex-col items-center gap-1">
           <div className="flex gap-2">
             <Button
               type="button"
@@ -1846,7 +1893,7 @@ export function GameCanvas() {
             >
               Ⅱ
             </Button>
-            <Button
+            {!appDisplay && <Button
               type="button"
               variant="secondary"
               aria-label={isFullscreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"}
@@ -1855,7 +1902,7 @@ export function GameCanvas() {
               className="size-12 rounded-full border border-primary/40 bg-background/85 p-0 text-2xl font-black text-foreground shadow-lg"
             >
               ⛶
-            </Button>
+            </Button>}
           </div>
           {fullscreenMessage && <p role="alert" className="max-w-56 rounded-lg bg-background/95 px-2 py-1 text-center text-[10px] font-bold text-destructive">{fullscreenMessage}</p>}
         </div>
